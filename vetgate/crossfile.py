@@ -147,9 +147,12 @@ _state = _State()
 
 
 def reset() -> None:
-    """Drop every cached summary (tests, long-lived processes)."""
+    """Drop every cached summary and the work-budget clocks (tests, long-lived processes): the next scan starts fresh."""
     global _state
     _state = _State()
+    _spent.clear()
+    _started.clear()
+    _last.clear()
 
 
 def _sig(path: Path):
@@ -250,6 +253,21 @@ _last: dict[str, float] = {}
 _nest = [0]
 GRACE_S = float(os.environ.get("VETGATE_XFILE_GRACE", "30"))  # no limit during the first seconds of a key
 IDLE_RESET_S = 120.0  # a key unused for this long belongs to an earlier scan of the same process: start its clock again
+
+
+def reset_budgets() -> None:
+    """Start every work-budget clock again (JS here, C# in its own module) without dropping cached summaries.
+    Called at the start of each scan: in a long-lived process (MCP, tests, a caller of cli.run) the clocks of an
+    earlier scan would otherwise count against this one and cut its cross-file flows."""
+    _spent.clear()
+    _started.clear()
+    _last.clear()
+    try:
+        from .languages.csharp import xfile as cs_xfile
+    except ImportError:
+        return
+    cs_xfile._SPENT.clear()
+    cs_xfile._STARTED.clear()
 
 
 def over_budget(key: str, share: float, floor: float) -> bool:
