@@ -138,3 +138,4 @@ bounded refund (K7), decimal / cents (K9).
 - Doubt: A2 silence also drops the medium "charge" finding for unpriced direct charges (e.g. `/api/pay` with amount +
   nonce only); such endpoints are now reported only by CHARGE_NO_IDEMPOTENCY (B5).
 - Doubt: `_project_priced` reads the whole project walk; in a big repo any Product / Plan class keeps the old behaviour.
+- Noise diff vs 856ce04 (noise_diff.py, rules PAY*,CHARGE*,REFUND*,CLIENT_*,COUPON*,MONEY*,BALANCE*,WEBHOOK*,PAID_*; Kryoss + 6 bench apps): new 0, lost 0.
