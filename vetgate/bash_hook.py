@@ -63,10 +63,7 @@ GIT_GLOBAL_OK = {"--no-pager", "-P"}
 GIT_BAD_LONG = ("output", "open-files-in-pager", "ext-diff", "textconv", "exec-path", "config-env")
 _OPT_QUOTED = re.compile(r"(?<!\S)['\"\\]+-|(?<!\S)-\S*['\"\\]")   # '-delete', -"delete": refused, never unquoted
 _OID = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
-# Config keys that make a plain git read run a program: fsmonitor, diff.external / diff.*.command, textconv, filters,
-# hooksPath, gpg.*.program / log.showSignature, pager / alias with `!`, and [include] / [includeIf] (unread file: assume yes).
-_CFG_RUNS = re.compile(r"fsmonitor|external|textconv|\[filter|hookspath|command|program|showsignature|pager"
-                       r"|\[include|!", re.I)
+_GIT_WORD = re.compile(r"(?<![\w.-])git(?![\w-])")
 
 
 def read_only(command) -> bool:
@@ -406,32 +403,6 @@ def _dupes(root, rel: str, sid: str) -> str | None:
         return None
 
 
-def _config_runs_programs(cwd) -> bool:
-    """A repo whose git config sets fsmonitor / external diff / textconv / filters / hooksPath can run a program on a
-    plain `git status`: no read-only fast path there (cheap text check, no git spawn)."""
-    root = find_root(cwd)
-    if root is None:
-        return False
-    try:
-        gd = os.path.join(root, ".git")
-        if os.path.isfile(gd):
-            line = _text(gd)
-            gd = os.path.normpath(os.path.join(root, line[7:].strip())) if line.startswith("gitdir:") else gd
-        if os.path.isfile(os.path.join(gd, "commondir")):
-            gd = os.path.normpath(os.path.join(gd, _text(os.path.join(gd, "commondir"))))
-        home = os.path.expanduser("~")
-        xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
-        for f in (os.path.join(gd, "config"), os.path.join(gd, "config.worktree"), os.path.join(home, ".gitconfig"),
-                  os.path.join(xdg, "git", "config"), os.environ.get("GIT_CONFIG_GLOBAL") or ""):
-            if not f:
-                continue
-            if os.path.isfile(f) and _CFG_RUNS.search(_text(f)):
-                return True
-    except OSError:
-        return True
-    return False
-
-
 def run(mode: str) -> int:
     if os.environ.get("VETGATE_BASH_HOOK") == "0":
         return 0
@@ -443,7 +414,9 @@ def run(mode: str) -> int:
     if not isinstance(payload, dict) or payload.get("tool_name", "Bash") != "Bash":
         return 0
     cmd = (payload.get("tool_input") or {}).get("command")
-    if read_only(cmd) and not ("git" in cmd and _config_runs_programs(payload.get("cwd"))):
+    # git never takes the fast path: its config (repo, worktree, global, system, env, includes) can make a plain
+    # `git status` run a program, and that is not knowable from the command text (security review 2026-12-10).
+    if read_only(cmd) and not _GIT_WORD.search(cmd):
         return 0
     if mode == "pre":
         pre(payload)

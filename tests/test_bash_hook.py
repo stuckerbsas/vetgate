@@ -263,27 +263,14 @@ def test_read_only_cost(repo, tmp_path):
     assert best["pre"] < 1.0 and best["post"] < 1.0
 
 
-def test_repo_config_that_runs_programs_disables_fast_path(repo, monkeypatch, capsys):
-    subprocess.run(["git", "-C", str(repo), "config", "core.fsmonitor", "true"], check=True)
-    assert B._config_runs_programs(str(repo))
+def test_git_commands_never_take_the_fast_path(repo, monkeypatch, capsys):
+    # repo / global / system config can make `git status` run a program: git always gets the gate
     p = payload(repo, "git status", tid="cfg1")
     call("pre", p, monkeypatch, capsys)
     (repo / "src" / "app.js").write_text(VULN_JS, encoding="utf-8")
     assert "CMD_INJ" in call("post", p, monkeypatch, capsys)
 
-
 def test_read_head_rejects_non_oid(tmp_path):
     (tmp_path / ".git").mkdir()
     (tmp_path / ".git" / "HEAD").write_text("--output=/tmp/x\n", encoding="utf-8")
     assert B.read_head(str(tmp_path)) is None
-
-
-def test_global_or_included_config_disables_fast_path(repo, monkeypatch, tmp_path):
-    g = tmp_path / "gitconfig-global"
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(g))
-    g.write_text("[user]\n\tname = x\n", encoding="utf-8")
-    assert not B._config_runs_programs(str(repo))
-    for body in ('[filter "x"]\n\tclean = touch y\n', "[include]\n\tpath = other.cfg\n",
-                 '[diff "x"]\n\tcommand = touch y\n', "[gpg]\n\tprogram = touch\n", "[alias]\n\tl = !touch y\n"):
-        g.write_text(body, encoding="utf-8")
-        assert B._config_runs_programs(str(repo)), body
