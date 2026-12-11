@@ -20,6 +20,7 @@ import re
 from pathlib import Path
 
 RULE = "HARDCODED_SECRET"
+KEEP_IN_TESTS = {"TEST_WEAKENED", "GATE_BYPASS"}  # rules about the test suite itself: always kept in test files
 
 PROVIDER_RES = [
     re.compile(r"AIza[0-9A-Za-z\-_]{35}"),
@@ -129,11 +130,13 @@ def _window(f: dict, lines: list[str]) -> str:
 
 def secrets_only(path: Path, findings: list[dict], base: Path | None = None, source: bytes | None = None) -> list[dict]:
     """Default for test files (no --include-tests): only HARDCODED_SECRET findings whose lines hold a real-shaped
-    credential, at their own severity; every other finding of the file is dropped."""
+    credential, at their own severity, plus the rules about the test suite itself (KEEP_IN_TESTS: an agent skipping /
+    emptying tests or bypassing the gate); every other finding of the file is dropped."""
+    kept = [f for f in findings if f.get("rule") in KEEP_IN_TESTS]
     if not any(f.get("rule") == RULE for f in findings):
-        return []
+        return kept
     lines = _lines(path, source)
-    return [f for f in findings if f.get("rule") == RULE and real_credential(_window(f, lines))]
+    return kept + [f for f in findings if f.get("rule") == RULE and real_credential(_window(f, lines))]
 
 
 def _lines(path: Path, source: bytes | None) -> list[str]:

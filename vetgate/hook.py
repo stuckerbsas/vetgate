@@ -12,7 +12,7 @@ are shown as one `H/M RULE xN (aH @ ...; bM @ ...)` group when their cause and f
     one `W` group each with cause / fix under a `WARN` header (non-blocking), shown once;
   - a `loop:` line when a rule stayed blocking for hookfmt.LOOP_MIN consecutive runs on the file.
 Test files (the pack's is_test_file, relative to the repo): only real-shaped credentials (HARDCODED_SECRET kept by
-vetgate/testsecret.py) are reported, nothing else, unless .vetgate.toml sets include_tests = true.
+vetgate/testsecret.py) and TEST_WEAKENED / GATE_BYPASS are reported, nothing else, unless .vetgate.toml sets include_tests = true.
 A bare PASS line only when the file was just fixed (it had blocking findings). Silent when the file has no
 finding at all (and was not failing before in this session) or the file is not handled
 by any language pack. The deps focus never runs here. VETGATE_NO_LOG=1 disables the findings log only; the
@@ -74,10 +74,8 @@ def scan(path: Path, cfg: dict) -> list[dict]:
     active = [x for x in lang.FOCUSES if x in focus or ("all" in focus and x != "seo")]
     from . import testsecret
     tests_only_secrets = not cfg.get("include_tests") and testsecret.is_test(path)
-    if tests_only_secrets:  # a test file: only real-shaped credentials are reported (vetgate/testsecret.py)
-        active = [x for x in active if x == "security"]
-        if not active:
-            return []
+    # a test file: only real-shaped credentials and the test-suite rules (TEST_WEAKENED / GATE_BYPASS) are reported
+    # (vetgate/testsecret.py); every focus still runs so those rules can fire, the rest is dropped below
     source = path.read_bytes()
     findings, _ = lang.analyze(path, source, active, {"thresholds": cfg.get("thresholds", {}), "scope": "diff"})
     from .core import apply_path_context

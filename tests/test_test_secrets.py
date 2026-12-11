@@ -185,3 +185,16 @@ def test_hook_scan_follows_the_same_rule():
             [(2, "HARDCODED_SECRET")]
         assert hook.scan(Path(d) / "src" / "run.js", {})
         assert hook.scan(Path(d) / "test" / "run.test.js", {"include_tests": True})
+
+
+def test_hook_keeps_test_weakened_in_test_files():
+    from vetgate import hook
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / ".git").mkdir()
+        p = Path(d) / "test" / "cart.test.js"
+        p.parent.mkdir(parents=True)
+        p.write_text("const test = require('node:test');\n"
+                     "test.skip('checkout charges the card', async () => {\n"
+                     "  const password = 'clave-segura-1';\n"
+                     "});\n", encoding="utf-8")
+        assert [f["rule"] for f in hook.scan(p, {})] == ["TEST_WEAKENED"]
