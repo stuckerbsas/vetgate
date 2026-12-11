@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- ENDPOINT_NO_AUTH (C#, Node): quiet when the access policy is set outside the file. C# controller actions: a global policy anywhere in the project (`FallbackPolicy`, `MapControllers().RequireAuthorization()`, a global `AuthorizeFilter`), or a walked git project that holds neither the composition root (Program.cs / Startup.cs / host builder) nor any authentication (`[Authorize]`, `AddAuthentication`, `AddJwtBearer`, ...). Express-style router modules: no app file (`express()`, `listen()`, Koa, Fastify, Nest, Hono) and no auth-looking code in the project. Azure Functions, hook and `--diff` scope keep reporting.
+- SQL_INJ (JS, low): a value taken from a `const` Map / object literal of string literals (`SORT_COLUMNS.get(key)`) is one of those literals, not dynamic SQL.
+- LOG_SENSITIVE_DATA (PHP): a non-secret named key read out of the whole request body (`$payload['memberId']` from `getContent()`) is that field only.
+- PHP taint: `preg_replace('/[^0-9\-]/', '', $x)` (keeps only word characters) clears path, SQL, XSS, regex and LDAP sinks; command sinks too when '-' is not kept.
 - Money and paid resources (C#, JS/TS, PHP; low, focus practices): MONEY_FLOAT, CHARGE_NO_IDEMPOTENCY, PAID_CALL_UNCAPPED, PAID_CALL_NO_CACHE, BALANCE_LOST_UPDATE, CLIENT_DISCOUNT_UNBOUNDED (`vetgate/money.py`, docs/rules/payments.md).
 - Money rules on the syntax tree (6.20 v1, `vetgate/money_ast.py`): function bodies, member calls, `* 100` and `(1 - discount)` come from the tree-sitter tree the pack already built. Comments and strings no longer fire, C# `100M` and generic calls are read, a declaration is not a call, `enrollmentService` is not an LLM client. Same fixture findings; regex fallback without a clean tree.
 - CLIENT_TRUSTED_PRICE: a payment-gateway charge / capture call is a sink in any endpoint (medium); `fare` is a money word; a `typeof x !== 'number'` check no longer counts as a price comparison; TS object types on a declaration (`items: Array<{ price: number }> = req.body.items`) no longer hide the request.

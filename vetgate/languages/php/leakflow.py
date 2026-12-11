@@ -192,6 +192,13 @@ class SecretFlow(TaintAnalyzer):
 
     def comp(self, n, env) -> dict:
         t = n.type if n is not None else ""
+        if t == "subscript_expression" and len(n.named_children) > 1:
+            key = string_value(n.named_children[1], self.src)
+            if key is not None and not sensitive_key(key):
+                c = super().comp(n, env)
+                if c and set(c) == {""} and all(_whole_body_read(d) for d, _ in c.values()):
+                    return {}  # `$payload['memberId']`: one named, non-secret field picked out of the request body
+                return c
         if t == "function_call_expression":
             low = call_name(n, self.src)[1].lower()
             a = call_args(n)
@@ -259,6 +266,19 @@ class SecretFlow(TaintAnalyzer):
 
     def _route_params(self, sc) -> dict:
         return {}
+
+
+def _whole_body_read(desc: str) -> bool:
+    """SecretFlow description of a whole request-body read ($request->all(), getContent(), $_POST, ...): it may hold a
+    password somewhere, but a non-secret key picked out of it is that field only. Secret-named variables / properties
+    and secret links are not body reads."""
+    head = desc.split(" -> ", 1)[0].strip()
+    if head.startswith("variable ") or "may embed a secret" in desc:
+        return False
+    if head in {"$_POST", "$_REQUEST", "$_COOKIE"}:
+        return head != "$_COOKIE"
+    m = re.search(r"(?:->|::)\s*(\w+)\s*\(\s*\)\s*$", head)
+    return bool(m) and m.group(1).lower() in BODY_METHODS | {"input", "get", "query"}
 
 
 def _under_debug_guard(n, src) -> bool:

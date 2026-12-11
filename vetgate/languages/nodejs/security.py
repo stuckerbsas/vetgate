@@ -432,6 +432,8 @@ def rule_sql(node, ctx: Ctx, out):
     if not parts:
         return
     origin = ctx.taint.taint_at(node, expr)
+    if not origin and all(_from_literal_allowlist(p.strip(), ctx.code) for p in parts):
+        return  # every piece is picked from a constant table of literal SQL words (sort column / direction maps)
     if not origin and not SQL_KEYWORD_RE.search(literal_text(expr, ctx.src)):
         # a keyword-less fragment (`${col} asc`) or a statement without a DML keyword (SET / COPY / DDL / SAVEPOINT: migrations
         # and session setup template their own table prefixes and ids) is only reported when request data reaches it
@@ -444,6 +446,30 @@ def rule_sql(node, ctx: Ctx, out):
                   sink=f"SQL execution ({name})",
                   reason=("Quotes or keywords in the value change the query (read/modify/delete other rows). Pass "
                           "values as parameters, or use the driver's tagged template (sql`...`, Prisma $queryRaw`...`).")))
+
+
+_LIT = r"(?:'[^'\\\n]*'|\"[^\"\\\n]*\")"
+_MAP_ENTRIES_RE = re.compile(rf"\[\s*(?:\[\s*{_LIT}\s*,\s*{_LIT}\s*\]\s*,?\s*)+\]")
+_OBJ_ENTRIES_RE = re.compile(rf"\{{\s*(?:(?:\w+|{_LIT})\s*:\s*{_LIT}\s*,?\s*)+\}}")
+
+
+def _from_literal_allowlist(name: str, code: str) -> bool:
+    """`const dir = DIRECTIONS.get(key)` / `const col = COLUMNS[key]` where the table is a `const` Map or object literal
+    holding only string literals: the value is one of those literals (or undefined), never request text."""
+    if not re.fullmatch(r"[A-Za-z_$][\w$]*", name):
+        return False
+    decls = re.findall(rf"\bconst\s+{re.escape(name)}\s*=\s*([A-Za-z_$][\w$]*)\s*(?:\.\s*get\s*\(\s*[\w$.?]+\s*\)|"
+                       rf"\[\s*[\w$.?]+\s*\])(?:\s*(?:\?\?|\|\|)\s*{_LIT})?\s*(?:;|\n)", code)
+    if len(decls) != 1 or len(re.findall(rf"(?<![\w$.]){re.escape(name)}\s*=(?!=)", code)) != 1:
+        return False  # declared once, as a const, from a plain key lookup (no other text joined to it)
+    table = decls[0]
+    m = re.search(rf"\bconst\s+{re.escape(table)}\s*=\s*(?:new\s+Map\s*\(\s*(\[.*?\])\s*\)|"
+                  rf"(?:Object\.freeze\s*\(\s*)?(\{{.*?\}}))", code, re.S)
+    if not m:
+        return False
+    if m.group(1) is not None:
+        return bool(_MAP_ENTRIES_RE.fullmatch(m.group(1)))
+    return bool(_OBJ_ENTRIES_RE.fullmatch(m.group(2)))
 
 
 AWS_QUERY_KEYS = {"QueryString", "Statement", "Expression", "sql", "Sql"}

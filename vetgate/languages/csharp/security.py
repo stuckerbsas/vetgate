@@ -206,7 +206,16 @@ def _declared_name_for_literal(node, src: bytes) -> str | None:
     return node_text(name, src) if name is not None else None
 
 
-def rule_endpoint_no_auth(node, src: bytes, out: list):
+def policy_decided_elsewhere(path, code: str | None = None) -> bool:
+    """The controller's access policy is set outside this file in a way we can see or cannot see at all:
+    a completed project walk found a global policy (FallbackPolicy, MapControllers().RequireAuthorization(),
+    global AuthorizeFilter), or found neither the composition root (Program.cs / Startup.cs) nor any sign that the
+    app authenticates (the scan holds a slice of the app; its policy is unknowable). Hook / --diff: False."""
+    from ...projectfacts import proves_absent, proves_fact
+    return proves_fact(path, "cs_global_authz") or proves_absent(path, ("cs_app_root", "cs_auth_used"), code)
+
+
+def rule_endpoint_no_auth(node, src: bytes, out: list, path: str = ""):
     method_attrs = extract_attribute_names(node, src)
     params = node.child_by_field_name("parameters")
     method_sig = node_text(params, src) if params is not None else ""
@@ -217,6 +226,9 @@ def rule_endpoint_no_auth(node, src: bytes, out: list):
         return
     if inherits_unknown_base(node, src):
         return  # intra-file scope: a custom base controller may declare the policy elsewhere
+    is_function = "Function" in method_attrs or "FunctionAttribute" in method_attrs  # its AuthorizationLevel is local
+    if not is_function and path and policy_decided_elsewhere(path, src.decode("utf-8", errors="ignore")):
+        return
     name = node.child_by_field_name("name")
     verbs = sorted(method_attrs & HTTP_ATTR_NAMES)
     out.append(make_finding(
@@ -701,7 +713,7 @@ def run_deterministic_rules(root, src: bytes, path: str = "") -> list[dict]:
     for node in iter_nodes(root):
         t = node.type
         if t == "method_declaration":
-            rule_endpoint_no_auth(node, src, findings)
+            rule_endpoint_no_auth(node, src, findings, path)
         elif t in STRING_NODES or t == "interpolated_string_expression":
             rule_hardcoded_secret(node, src, findings)
         if t in {"assignment_expression", "binary_expression", "invocation_expression", "object_creation_expression"}:

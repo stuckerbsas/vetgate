@@ -50,7 +50,7 @@ def analyze(path: Path, source: bytes, focuses: list[str], options: dict) -> tup
         findings += cost.analyze(root, source)
         from . import extra
         from .common import analyzer_for
-        findings += extra.analyze_security(root, source, analyzer_for(root, source))
+        findings += extra.analyze_security(root, source, analyzer_for(root, source), path)
         from . import hardening, payments
         findings += hardening.analyze(root, source, path)
         findings += payments.analyze(root, source, path)

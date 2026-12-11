@@ -27,7 +27,17 @@ def _f(rule, node, sev, module, **kw):
     return f
 
 
-def analyze_security(root, src: bytes, taint: TaintAnalyzer) -> list[dict]:
+def _mount_unknown(path, code: str) -> bool:
+    """A router module whose app file (the one that mounts it, maybe behind auth middleware) is not in the scan, in a
+    project that shows no authentication anywhere: whether the routes are protected is decided in code we cannot see.
+    Only a completed project walk proves it; hook / --diff scope and non-git paths answer False (keep reporting)."""
+    if path is None:
+        return False
+    from ...projectfacts import proves_absent
+    return proves_absent(path, ("js_app_root", "js_auth_used"), code)
+
+
+def analyze_security(root, src: bytes, taint: TaintAnalyzer, path=None) -> list[dict]:
     code = src.decode("utf-8", errors="ignore")
     out = []
     no_comments = re.sub(r"/\*.*?\*/|//[^\n]*", "", code, flags=re.S)
@@ -85,7 +95,8 @@ def analyze_security(root, src: bytes, taint: TaintAnalyzer) -> list[dict]:
                                          "catastrophic backtracking (ReDoS); use includes()/indexOf() or escape it."))
         # ENDPOINT_NO_AUTH (low)
         if n.type == "call_expression" and name in MUTATING and ROUTER_RE.match(recv) and len(args) == 2 and \
-                args[0].type in STRING_NODES and args[1].type in FUNCTION_LIKE and not file_has_auth:
+                args[0].type in STRING_NODES and args[1].type in FUNCTION_LIKE and not file_has_auth and \
+                not _mount_unknown(path, code):
             out.append(_f("ENDPOINT_NO_AUTH", n, "low", "nodejs-security",
                           source=f"{recv}.{name}({literal_text(args[0], src)!r}) with no middleware",
                           guard="no authentication middleware in the route or the file",

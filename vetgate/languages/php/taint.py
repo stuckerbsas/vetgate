@@ -175,6 +175,21 @@ def _select(c: dict, key: str) -> dict:
 
 
 BSL = chr(92)
+_STRIP_CLASS_RE = re.compile(r"([/#~])\[\^((?:a-z|A-Z|0-9|\\[dw]|_|\\-|-)+)\]\+?\1[imsuxU]*")
+_STRIP_SAFE_KINDS = frozenset({"path", "sql", "sqlq", "xss", "regex", "ldap", "ldapdn"})
+
+
+def _strip_class_kinds(pattern, replacement):
+    """`preg_replace('/[^0-9-]/', '', $x)`: every character outside a word-character class is deleted, so the result
+    holds no quote, dot, slash, space or other metacharacter. -> sink kinds that output is safe for (a kept '-' can
+    still start a command-line option, so cmd only without it), or None."""
+    if pattern is None or replacement != "":
+        return None
+    m = _STRIP_CLASS_RE.fullmatch(pattern)
+    if not m:
+        return None
+    return _STRIP_SAFE_KINDS if "-" in m.group(2).replace("a-z", "").replace("A-Z", "").replace("0-9", "") \
+        else _STRIP_SAFE_KINDS | {"cmd"}
 SERVER_FILE_KEYS = {"tmp_name", "size", "error"}
 DERIVE_FUNCS = {"parse_url", "strtolower", "mb_strtolower", "strtoupper", "trim", "rtrim", "ltrim", "urldecode",
                 "rawurldecode", "pathinfo", "idn_to_ascii", "html_entity_decode", "htmlspecialchars_decode"}
@@ -1377,6 +1392,10 @@ class TaintAnalyzer:
             return _prefixed(self._whole(c), ".*") if c else {}
         if low in {"str_replace", "str_ireplace"} and args and ".." in node_text(args[0], src):
             return {}
+        if low == "preg_replace" and len(args) >= 3:
+            kinds = _strip_class_kinds(string_value(args[0], src), string_value(args[1], src))
+            if kinds:
+                return self._mark(self._whole(self.comp(args[2], env)), kinds)
         if low in DECODERS and args:
             return {k: (_set_cleared(f[0], ()), f[1]) for k, f in self.comp(args[0], env).items()}
         if low == "realpath" and args:
