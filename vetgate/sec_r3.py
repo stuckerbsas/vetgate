@@ -263,9 +263,8 @@ def _php_validation_rule(text: str, line: int) -> bool:
 
 # ------------------------------------------------------------------ refine entry
 NON_AUTH_COOKIE_RE = re.compile(r"(?i)^(?:ui[-_]?)?(?:theme|color[-_]?scheme|dark[-_]?mode|lang|language|locale|culture|"
-                                r"\.AspNetCore\.Culture|tz|timezone|currency|consent|cookie[-_]?consent|"
-                                r"cookies[-_]?accepted|pref\w*|layout|sidebar\w*|font[-_]?size|banner\w*|"
-                                r"dismissed\w*|tour\w*|last[-_]?visit)$")
+                                r"\.AspNetCore\.Culture|tz|timezone|currency|cookie[-_]?consent|cookies[-_]?accepted|"
+                                r"consent|layout|sidebar[-_]?collapsed|font[-_]?size)$")
 
 
 IO_CALL_RE = re.compile(r"(?i)\b(?:db|knex|prisma|pool|client|conn\w*|sql\w*|repo\w*|_context|context|dbContext|"
@@ -276,8 +275,8 @@ THROW_RE = re.compile(r"\bthrow\s+(?:new\s+)?(?P<t>[\w\\.]+)\s*\((?P<a>[^;]*)\)\
 
 
 def _client_message_4xx(text: str, line: int) -> bool:
-    """catch (e) { return 4xx with e.message }: safe when the try only reaches code of this file that throws errors
-    with literal text (validation written for the client) and does no database / file / network / process call."""
+    """catch (e) { return 4xx with e.message }: safe only when every call in the try block is a function of this file
+    whose body does no database / file / network / process call and throws only errors with literal text."""
     ln = text.split("\n")[line - 1]
     if not re.search(r"\b(?:status\s*\(\s*4\d\d|sendStatus\s*\(\s*4\d\d|BadRequest|UnprocessableEntity|Conflict|"
                      r"NotFound|StatusCode\s*\(\s*4\d\d|response\s*\([^;]*,\s*4\d\d|json\s*\([^;]*,\s*4\d\d|abort\s*\(\s*4\d\d)",
@@ -285,17 +284,38 @@ def _client_message_4xx(text: str, line: int) -> bool:
         return False
     if not re.search(r"\.message\b|\.Message\b|->getMessage\s*\(", ln):
         return False
-    before = text[:_line_start(text, line)]
-    c = max(before.rfind("catch"), 0)
-    t = before.rfind("try", 0, c)
-    if t < 0:
+    code = _blank_comments(text, "csharp")
+    before = code[:_line_start(code, line)]
+    catches = list(re.finditer(r"\bcatch\b", before))
+    if not catches:
         return False
-    body = _blank_comments(before[t:c], "csharp")
-    if IO_CALL_RE.search(body):
+    c = catches[-1].start()
+    tries = [m for m in re.finditer(r"\btry\b\s*\{", before[:c])]
+    if not tries:
         return False
-    throws = list(THROW_RE.finditer(_blank_comments(text, "csharp")))
-    return bool(throws) and all(re.match(r"\s*(?:\$?\w+\s*\.\s*)?['\"`][^'\"`$]*['\"`]\s*(?:,|$)", m.group("a")) or
-                                re.match(r"\s*['\"][^'\"]*['\"]\s*$", m.group("a")) for m in throws)
+    t = tries[-1]
+    body = before[t.end() - 1:_block_end(before, t.end() - 1) + 1]
+    if not body.strip("{} \n\r\t"):
+        return False
+    if IO_CALL_RE.search(body) or re.search(r"(?:\.|->|::)\s*\w+\s*\(", body):
+        return False  # a method call cannot be resolved here
+    called = set(re.findall(r"\b([A-Za-z_]\w*)\s*\(", body)) - {"if", "for", "while", "switch", "return", "await",
+                                                                  "typeof", "new", "throw"}
+    if not called:
+        return False
+    for name in called:
+        fm = re.search(r"(?:function\s+" + re.escape(name) + r"\s*\([^)]*\)|(?:const|let|var)\s+" + re.escape(name) +
+                       r"\s*=\s*(?:async\s*)?(?:function\s*)?\([^)]*\)\s*=>|(?:private|public|protected|static|internal|"
+                       r"\s)+[\w<>\[\]?]+\s+" + re.escape(name) + r"\s*\([^)]*\))\s*\{", code)
+        if not fm:
+            return False
+        fbody = code[fm.end() - 1:_block_end(code, fm.end() - 1) + 1]
+        if IO_CALL_RE.search(fbody) or re.search(r"(?:\.|->|::)\s*\w+\s*\(", fbody.replace("Number.isInteger(", "")):
+            return False
+        throws = list(THROW_RE.finditer(fbody))
+        if not all(re.match(r"\s*['\"`][^'\"`$]*['\"`]\s*(?:,[^;]*)?$", m.group("a")) for m in throws):
+            return False
+    return True
 
 
 def _admin_write_route(path, text: str, line: int) -> bool:
@@ -316,38 +336,67 @@ def _cs_no_ambient_credential(path, text: str) -> bool:
 
 
 def _non_auth_cookie_name(text: str, line: int) -> bool:
-    """The flagged cookie options belong to a preference cookie (theme, language, consent) set with explicit options in
-    the same call: nothing to steal."""
+    """The flagged cookie options belong to a preference cookie (theme, language, consent) set with explicit options:
+    the cookie call whose argument span holds the flagged line, not just the nearest one."""
     code = _blank_comments(text, "csharp")
-    start = _line_start(code, max(1, line - 12))
-    end = _line_start(code, line + 1) if line < code.count("\n") + 1 else len(code)
-    calls = list(re.finditer(r"(?:Cookies\.Append|\.cookie|setcookie|setrawcookie|Cookie::queue|Cookie::make|\bcookie)\s*\(\s*"
-                             r"['\"]([^'\"]+)['\"]", code[start:end]))
-    if not calls:
-        return False
-    c = calls[-1]
-    stmt_end = code.find(";", start + c.start())
-    if stmt_end < 0 or stmt_end < _line_start(code, line):
-        return False  # the flagged line is not part of this cookie call
-    stmt = code[start + c.start():stmt_end]
-    return bool(re.search(r"(?i)\bfalse\b", stmt)) and bool(NON_AUTH_COOKIE_RE.match(c.group(1)))
+    lstart = _line_start(code, line)
+    lend = code.find("\n", lstart)
+    lend = len(code) if lend < 0 else lend
+    for c in re.finditer(r"(?:Cookies\.Append|\.cookie|\bsetcookie|\bsetrawcookie|Cookie::queue|Cookie::make|\bcookie)\s*"
+                         r"\(\s*['\"]([^'\"]+)['\"]", code[max(0, lstart - 2000):lend]):
+        open_ = max(0, lstart - 2000) + c.end() - len(c.group(0)) + c.group(0).index("(")
+        close = _paren_end(code, open_)
+        if open_ <= lend and close >= lstart:
+            span = code[open_:close + 1]
+            return bool(re.search(r"(?i)\bfalse\b", span)) and bool(NON_AUTH_COOKIE_RE.match(c.group(1)))
+    return False
+
+
+def _paren_end(code: str, open_: int) -> int:
+    depth, quote, i = 0, None, open_
+    while i < len(code):
+        ch = code[i]
+        if quote:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+        elif ch in "'\"`":
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return len(code)
 
 
 def _role_copied_from_stored_record(text: str, line: int) -> bool:
-    """`req.session.role = user.role` where `user` was just created / loaded through the model, not taken from the
-    request: the server-side value is copied into the session."""
+    """`req.session.role = user.role` where `user` was loaded through the model (a lookup), or created from an object
+    literal that sets no role / admin key and spreads no request data: the server-side value goes to the session."""
     ln = text.split("\n")[line - 1]
     m = re.search(r"=\s*(?P<obj>\w+)\??\.(?:role|roles|isAdmin|is_admin)\b\s*;?\s*$", ln)
     if not m or re.search(r"\breq(?:uest)?\.(?:body|query|params)\b", ln):
         return False
-    obj = re.escape(m.group("obj"))
-    a = list(re.finditer(r"(?:const|let|var)\s+" + obj + r"\s*=\s*(?P<rhs>[^;\n]+)", _line_start_slice(text, line)))
+    before = _line_start_slice(text, line)
+    a = list(re.finditer(r"(?:const|let|var)\s+" + re.escape(m.group("obj")) +
+                         r"\s*=\s*await\s+[\w.]+\.(?P<op>create|insert\w*|save|findOne|findById|findUnique|findFirst|"
+                         r"findByPk|findOneBy|first)\s*\(", before))
     if not a:
         return False
-    rhs = a[-1].group("rhs")
-    return bool(re.search(r"\bawait\s+[\w.]+\.(?:create|findOne|findById|findUnique|findFirst|findByPk|findOneBy|"
-                          r"first|get|insert\w*|save)\s*\(|\bawait\s+db\b|\bawait\s+prisma\.", rhs)) and \
-        not re.search(r"\breq\.body\s*\)?\s*$|\(\s*req\.body\s*\)", rhs)
+    open_ = a[-1].end() - 1
+    args = before[open_ + 1:_paren_end(before, open_)]
+    if re.search(r"\breq(?:uest)?\s*\.\s*(?:body|query|params)\b|\.\.\.", args):
+        return False
+    if a[-1].group("op") in {"create", "save"} or a[-1].group("op").startswith("insert"):
+        if not re.fullmatch(r"\s*\{.*\}\s*", args, re.S):
+            return False  # created from a variable: its keys are unknown
+        if re.search(r"(?i)\b(?:role|roles|isAdmin|is_admin|admin|permissions?|scopes?)\b\s*[:,}]", args):
+            return False
+    return True
 
 
 def _line_start_slice(text: str, line: int) -> str:
@@ -362,10 +411,15 @@ def _node_safe_error_text(text: str, line: int) -> bool:
         return True
     if not re.search(r"status\s*\(\s*400\s*\)", ln):
         return False
-    before = _line_start_slice(text, line)
-    t = before.rfind("try")
-    return t >= 0 and bool(re.search(r"\.(?:constructEvent|constructEventAsync|verifyHeader|verifySignature|verify)\s*\(",
-                                     before[t:])) and "catch" in before[t:]
+    before = _blank_comments(_line_start_slice(text, line), "nodejs")
+    tries = list(re.finditer(r"\btry\s*\{", before))
+    if not tries:
+        return False
+    t = tries[-1]
+    body = before[t.end() - 1:_block_end(before, t.end() - 1) + 1]
+    calls = re.findall(r"(?:\.|\b)(\w+)\s*\(", body)
+    return bool(calls) and all(c in {"constructEvent", "constructEventAsync", "verifyHeader", "verifySignature"}
+                               for c in calls) and re.search(r"\bcatch\b", before[t.start():]) is not None
 
 
 def _php_log_keyed_fields_only(text: str, line: int) -> bool:
@@ -868,9 +922,8 @@ def _stmt_start(t: str, pos: int) -> int:
 
 
 def _php_routes_file_mounted_with_auth(p: Path) -> bool:
-    """A provider / bootstrap / other route file loads exactly this route file behind auth middleware:
-    Route::middleware(['web', 'auth'])->group(base_path('routes/admin.php')), or
-    Route::middleware('auth')->group(function () { require __DIR__.'/feature.php'; })."""
+    """Every place that loads this route file (Route::...->group(base_path('routes/x.php')), require / include of it
+    inside a group closure) sits behind an auth / can: / role: middleware, and there is at least one."""
     from .projectfacts import walk_allowed
     if not walk_allowed():
         return False
@@ -882,55 +935,31 @@ def _php_routes_file_mounted_with_auth(p: Path) -> bool:
         return False
     cands = [root / "bootstrap" / "app.php"] + list((root / "app" / "Providers").glob("*.php"))[:20] + \
         [f for f in (root / "routes").glob("*.php") if f != p][:20]
-    target = re.compile(r"(?:base_path\(\s*['\"]|__DIR__\s*\.\s*['\"]/\.\./)" + re.escape(rel) + r"['\"]")
+    ref = re.compile(r"(?:base_path\(\s*['\"]" + re.escape(rel) + r"['\"]|__DIR__\s*\.\s*['\"]/(?:\.\./)?(?:" +
+                     re.escape(rel) + "|" + re.escape(p.name) + r")['\"])")
+    loads = covered = 0
     for f in cands:
         try:
             t = _blank_comments(f.read_text(encoding="utf-8", errors="ignore"), "php")
         except OSError:
             continue
-        for g in re.finditer(r"->group\s*\(\s*(?P<arg>[^()]*(?:\([^()]*\))?[^()]*)\)", t):
-            if target.search(g.group("arg")) and _chain_has_auth(t[_stmt_start(t, g.start()):g.start()]):
-                return True
-        # require __DIR__.'/x.php' inside a group closure (only from a file in the same folder)
-        if f.parent.resolve() != p.parent.resolve():
-            continue
-        inc = re.compile(r"\b(?:require|include)(?:_once)?\s*\(?\s*__DIR__\s*\.\s*['\"]/" + re.escape(p.name) + r"['\"]")
-        for r_ in inc.finditer(t):
-            for g in re.finditer(r"->group\s*\(\s*function\s*\([^)]*\)\s*(?:use\s*\([^)]*\)\s*)?\{", t[:r_.start()]):
-                if _block_end(t, g.end() - 1) > r_.start() and _chain_has_auth(t[_stmt_start(t, g.start()):g.start()]):
-                    return True
-    return False
-    from .globallimit import project_root
-    root = project_root(p)
-    try:
-        rel = p.resolve().relative_to(root.resolve()).as_posix()
-    except (OSError, ValueError):
-        return False
-    cands = [root / "bootstrap" / "app.php"] + list((root / "app" / "Providers").glob("*.php"))[:20] + \
-        [f for f in (root / "routes").glob("*.php") if f != p][:20]
-    target = re.compile(r"(?:base_path\(\s*['\"]|__DIR__\s*\.\s*['\"]/\.\./)" + re.escape(rel) + r"['\"]")
-    for f in cands:
-        try:
-            t = _blank_comments(f.read_text(encoding="utf-8", errors="ignore"), "php")
-        except OSError:
-            continue
-        for g in re.finditer(r"->group\s*\(\s*(?P<arg>[^()]*(?:\([^()]*\))?[^()]*)\)", t):
-            if not target.search(g.group("arg")):
-                continue
-            stmt_start = max(t.rfind(";", 0, g.start()), t.rfind("{", 0, g.start()), t.rfind("}", 0, g.start())) + 1
-            chain = t[stmt_start:g.start()]
-            if not re.match(r"\s*Route\s*::", chain):
-                continue
-            for mw in re.finditer(r"->middleware\s*\(|Route\s*::\s*middleware\s*\(", chain):
-                args = chain[mw.end():]
-                depth, k = 1, 0
-                while k < len(args) and depth:
-                    depth += {"(": 1, ")": -1}.get(args[k], 0)
-                    k += 1
-                names = re.findall(r"['\"]([^'\"]+)['\"]", args[:k])
-                if any(LARAVEL_AUTH_MW_RE.match(n) for n in names):
-                    return True
-    return False
+        for r_ in ref.finditer(t):
+            if "__DIR__" in r_.group(0) and "../" not in r_.group(0) and f.parent.resolve() != p.parent.resolve():
+                continue  # __DIR__.'/x.php' from another folder is another file
+            loads += 1
+            ok = False
+            # direct: Route::middleware([...])->...->group(<ref>)
+            g = list(re.finditer(r"->group\s*\(", t[:r_.start()]))
+            if g and not re.search(r"[;{}]", t[g[-1].end():r_.start()]):
+                ok = _chain_has_auth(t[_stmt_start(t, g[-1].start()):g[-1].start()])
+            else:  # inside a group closure: any enclosing closure chain with auth
+                for gm in re.finditer(r"->group\s*\(\s*function\s*\([^)]*\)\s*(?:use\s*\([^)]*\)\s*)?\{", t[:r_.start()]):
+                    if _block_end(t, gm.end() - 1) > r_.start() and \
+                            _chain_has_auth(t[_stmt_start(t, gm.start()):gm.start()]):
+                        ok = True
+                        break
+            covered += ok
+    return loads > 0 and covered == loads
 
 
 def _php_routes(code: str, out: list, path=None):

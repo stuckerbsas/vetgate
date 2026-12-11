@@ -145,7 +145,9 @@ FACTS: dict[str, tuple[set[str], re.Pattern]] = {
     "cs_cookie_auth": ({".cs", ".json", ".config"}, re.compile(
         r"\bAddCookie\s*\(|\bAdd(?:Default)?Identity\w*\s*[<(]|\bAddIdentityCookies\b|\bAddSession\s*\(|\bUseSession\s*\(|"
         r"\bSignInAsync\s*\(|\bCookieAuthenticationDefaults\b|\bAddMicrosoftIdentityWebApp\s*\(|\bAddOpenIdConnect\s*\(|"
-        r"\bAddNegotiate\s*\(|\bNegotiateDefaults\b|\bwindowsAuthentication\b|\bFormsAuthentication\b|\bHttpContext\.Session\b")),
+        r"\bAddNegotiate\s*\(|\bNegotiateDefaults\b|\bwindowsAuthentication\b|\bFormsAuthentication\b|\bHttpContext\.Session\b|"
+        r"\bIISDefaults\b|\bIISServerDefaults\b|\bAddCertificate\s*\(|\bCertificateAuthenticationDefaults\b|"
+        r"\bBasicAuthentication\w*|AuthenticationHandler\s*<|anonymousAuthentication\b|\bAddAuthentication\s*\(\s*\)\s*\.\s*Add(?!JwtBearer)\w+")),
 }
 # Lower-case substrings every match of the fact's regex must contain (a superset test: never hides a real match).
 PREFILTER: dict[str, tuple[str, ...]] = {
@@ -188,7 +190,8 @@ PREFILTER: dict[str, tuple[str, ...]] = {
                     "token", "otp", "pin", "code", "ldap"),
     "php_app_root": ("route::", "appfactory", "$app", "application", "kernel"),
     "cs_cookie_auth": ("cookie", "identity", "session", "signinasync", "openidconnect", "negotiate",
-                       "windowsauthentication", "formsauthentication"),
+                       "windowsauthentication", "formsauthentication", "iisdefaults", "iisserverdefaults", "certificate",
+                       "basicauthentication", "authenticationhandler", "anonymousauthentication", "addauthentication"),
 }
 _cache: dict[str, dict[str, bool] | None] = {}
 _walk_allowed = True

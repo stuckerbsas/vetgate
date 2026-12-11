@@ -563,3 +563,55 @@ def test_laravel_require_inside_auth_group(tmp_path):
     assert sec_r3._php_routes_file_mounted_with_auth(tmp_path / "routes" / "feature.php")
     (tmp_path / "routes" / "web.php").write_text(web.replace("Route::middleware('auth')->", "Route::"))
     assert not sec_r3._php_routes_file_mounted_with_auth(tmp_path / "routes" / "feature.php")
+
+
+# ------------------------------------------------------------------ r4 security review: vulnerable twins stay reported
+def test_review_role_from_created_record():
+    ok = "const user = await User.create({ email, name });\nreq.session.role = user.role;\n"
+    assert sec_r3._role_copied_from_stored_record(ok, 2)
+    for bad in ("const user = await User.create(req.body);\nreq.session.role = user.role;\n",
+                "const user = await User.create({ ...req.body });\nreq.session.role = user.role;\n",
+                "const user = await User.create({ email, role: req.body.role });\nreq.session.role = user.role;\n",
+                "const user = await User.create({ email, role });\nreq.session.role = user.role;\n",
+                "const user = await User.create(data);\nreq.session.role = user.role;\n"):
+        assert not sec_r3._role_copied_from_stored_record(bad, 2), bad
+
+
+def test_review_client_message_unresolved_calls():
+    base = ("function parse(x) { if (!x) throw new Error('quantity is required'); return x; }\n"
+            "router.post('/a', (req, res) => {\n  try {\n    CALL\n  } catch (err) {\n"
+            "    return res.status(400).json({ error: err.message });\n  }\n});\n")
+    assert sec_r3._client_message_4xx(base.replace("CALL", "parse(req.body.q);"), 6)
+    for call in ("service.handle(req.body);", "handle(req.body);", "JSON.parse(req.body.raw);",
+                 "parse(req.body.q); await repo.save(x);"):
+        assert not sec_r3._client_message_4xx(base.replace("CALL", call), 6), call
+    lower = base.replace("function parse(x) {", "function parse(x) { const r = fs.readFileSync(x);")
+    assert not sec_r3._client_message_4xx(lower.replace("CALL", "parse(req.body.q);"), 6)
+
+
+def test_review_cookie_name_exact_and_span():
+    assert not sec_r3._non_auth_cookie_name("res.cookie('preferences_session', s, { secure: false });\n", 1)
+    assert not sec_r3._non_auth_cookie_name("res.cookie('theme_auth', s, { secure: false });\n", 1)
+    two = ("res.cookie('theme', 'dark', { secure: false });\n"
+           "res.cookie('sid', s, {\n  httpOnly: true,\n  secure: false,\n});\n")
+    assert not sec_r3._non_auth_cookie_name(two, 4)
+    assert sec_r3._non_auth_cookie_name(two, 1)
+
+
+def test_review_laravel_all_loads_must_be_guarded(tmp_path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "routes").mkdir()
+    (tmp_path / "routes" / "feature.php").write_text("<?php\nRoute::post('/x', [A::class, 'store']);\n")
+    (tmp_path / "routes" / "web.php").write_text(
+        "<?php\nRoute::middleware('auth')->group(function () {\n    require __DIR__.'/feature.php';\n});\n"
+        "Route::prefix('open')->group(function () {\n    require __DIR__.'/feature.php';\n});\n")
+    assert not sec_r3._php_routes_file_mounted_with_auth(tmp_path / "routes" / "feature.php")
+
+
+def test_review_cs_csrf_windows_auth_counts_as_cookie(tmp_path):
+    from vetgate import projectfacts
+    rx = projectfacts.FACTS["cs_cookie_auth"][1]
+    for t in ("builder.Services.AddAuthentication(IISDefaults.AuthenticationScheme);",
+              "builder.Services.AddAuthentication().AddCertificate();",
+              "builder.Services.AddAuthentication(\"Basic\").AddScheme<A, BasicAuthenticationHandler>(\"Basic\", null);"):
+        assert rx.search(t), t
