@@ -206,3 +206,21 @@ def test_js_hook_scope_keeps_reporting(git_project):
     p = git_project / "orders.js"
     p.write_text(ROUTER_JS)
     assert _no_auth_hits(p, {"scope": "diff"})
+
+
+def test_cs_legacy_root_is_a_composition_root(git_project):
+    (git_project / "Global.asax.cs").write_text("public class Global : System.Web.HttpApplication { }\n")
+    assert _no_auth_hits(_controller(git_project))
+
+
+@pytest.mark.parametrize("app,quiet", [
+    ('const app = express();\napp.use("/api", requireAuth, ordersRouter);\napp.listen(3000);\n', True),
+    ('const app = express();\napp.use(passport.authenticate("jwt", { session: false }));\napp.listen(3000);\n', True),
+    ('const app = express();\napp.use("/auth", authRouter);\napp.use("/authors", authorsRouter);\napp.listen(3000);\n', False),
+])
+def test_js_global_auth_middleware(git_project, app, quiet):
+    (git_project / "app.js").write_text(app)
+    p = git_project / "routes" / "orders.js"
+    p.parent.mkdir()
+    p.write_text(ROUTER_JS)
+    assert (not _no_auth_hits(p)) is quiet

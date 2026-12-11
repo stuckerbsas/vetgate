@@ -28,13 +28,13 @@ def _f(rule, node, sev, module, **kw):
 
 
 def _mount_unknown(path, code: str) -> bool:
-    """A router module whose app file (the one that mounts it, maybe behind auth middleware) is not in the scan, in a
-    project that shows no authentication anywhere: whether the routes are protected is decided in code we cannot see.
-    Only a completed project walk proves it; hook / --diff scope and non-git paths answer False (keep reporting)."""
+    """Whether a router module's routes are protected is decided where the app mounts it: quiet when some file mounts
+    auth middleware with `.use(...)`, or when the app file is not in the scan and the project shows no authentication
+    anywhere. Only a completed project walk proves it; hook / --diff scope and non-git paths answer False."""
     if path is None:
         return False
-    from ...projectfacts import proves_absent
-    return proves_absent(path, ("js_app_root", "js_auth_used"), code)
+    from ...projectfacts import proves_absent, proves_fact
+    return proves_fact(path, "js_global_auth") or proves_absent(path, ("js_app_root", "js_auth_used"), code)
 
 
 def analyze_security(root, src: bytes, taint: TaintAnalyzer, path=None) -> list[dict]:

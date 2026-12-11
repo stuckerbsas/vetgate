@@ -65,9 +65,12 @@ FACTS: dict[str, tuple[set[str], re.Pattern]] = {
         r"\bFallbackPolicy\s*=|\bMapControllers\s*\(\s*\)\s*\.\s*RequireAuthorization\s*\(|"
         r"\bnew\s+AuthorizeFilter\s*\(|Filters\s*\.\s*Add\s*<\s*AuthorizeFilter\b")),
     # The composition root itself (where that policy would be written), and any sign the app authenticates at all.
-    "cs_app_root": ({".cs"}, re.compile(
-        r"\bWebApplication\s*\.\s*Create(?:Slim|Empty)?Builder\b|\bUseStartup\s*<|\bConfigureWebHost(?:Defaults)?\s*\(|"
-        r"\bIApplicationBuilder\b|\bConfigureFunctionsWorkerDefaults\b|\bFunctionsApplication\s*\.")),
+    # Legacy ASP.NET counts too (Global.asax HttpApplication, Web API GlobalConfiguration, OWIN, web.config).
+    "cs_app_root": ({".cs", ".config"}, re.compile(
+        r"\bWebApplication\s*\.\s*Create(?:Slim|Empty)?(?:Builder)?\b|\bUseStartup\s*<|\bConfigureWebHost(?:Defaults)?\s*\(|"
+        r"\bIApplicationBuilder\b|\bConfigureFunctionsWorkerDefaults\b|\bFunctionsApplication\s*\.|"
+        r"\b(?:Host|WebHost)\s*\.\s*CreateDefaultBuilder\b|\bCreateHostBuilder\b|\bHttpApplication\b|"
+        r"\bGlobalConfiguration\s*\.\s*Configure\b|\bIAppBuilder\b|<system\.web(?:Server)?>")),
     "cs_auth_used": ({".cs"}, re.compile(
         r"\[\s*Authorize\b|\bAddAuthentication\s*\(|\bAddJwtBearer\b|\bAddIdentity\w*\s*<|\bAddMicrosoftIdentity\w*\s*\(|"
         r"\bAddCookie\s*\(|\bRequireAuthorization\s*\(")),
@@ -75,6 +78,13 @@ FACTS: dict[str, tuple[set[str], re.Pattern]] = {
     "js_app_root": ({".js", ".mjs", ".cjs", ".ts", ".tsx"}, re.compile(
         r"\bexpress\s*\(\s*\)|\bfastify\s*\(|\bnew\s+Koa\s*\(|\bNestFactory\s*\.\s*create|\bcreateServer\s*\(|"
         r"\bnew\s+Hono\s*\(|\.\s*listen\s*\(")),
+    # Auth middleware mounted app-wide or on a prefix (`app.use(requireAuth)`, `app.use('/api', passport.authenticate(..))`):
+    # routers mounted by that app are covered, which prefix cannot be told without following the mounts.
+    "js_global_auth": ({".js", ".mjs", ".cjs", ".ts"}, re.compile(
+        r"\.\s*use\s*\(\s*(?:['\"`][^'\"`]*['\"`]\s*,\s*)?(?:[\w$]+\s*\.\s*)?"
+        r"(?:authenticate|requireAuth|ensureAuth|isAuthenticated|isLoggedIn|requireLogin|requireUser|verifyToken|verifyJwt|"
+        r"checkJwt|expressjwt|jwtMiddleware|authMiddleware|authGuard|authenticated|protect|clerkMiddleware|auth(?!or))\w*(?<!outer)(?<!outes)(?<!ontroller)\s*[(,)]",
+        re.I)),
     "js_auth_used": ({".js", ".mjs", ".cjs", ".ts", ".tsx"}, re.compile(
         r"(?i)auth|passport|session|jwt|guard|protect|requireUser|ensureLogged|isLogged|verifyToken|clerk|"
         r"getServerSession|currentUser|apiKey|requireAdmin|permission")),
@@ -91,10 +101,12 @@ PREFILTER: dict[str, tuple[str, ...]] = {
     "js_async_errors": ("express",),
     "cs_global_authz": ("fallbackpolicy", "requireauthorization", "authorizefilter"),
     "cs_app_root": ("webapplication", "usestartup", "configurewebhost", "iapplicationbuilder",
-                    "configurefunctionsworkerdefaults", "functionsapplication"),
+                    "configurefunctionsworkerdefaults", "functionsapplication", "createdefaultbuilder", "hostbuilder",
+                    "httpapplication", "globalconfiguration", "iappbuilder", "<system.web"),
     "cs_auth_used": ("authorize", "addauthentication", "addjwtbearer", "addidentity", "addmicrosoftidentity",
                      "addcookie", "requireauthorization"),
     "js_app_root": ("express", "fastify", "koa", "nestfactory", "createserver", "hono", "listen"),
+    "js_global_auth": ("use",),
     "js_auth_used": ("auth", "passport", "session", "jwt", "guard", "protect", "requireuser", "ensurelogged",
                      "islogged", "verifytoken", "clerk", "getserversession", "currentuser", "apikey", "requireadmin",
                      "permission"),

@@ -69,7 +69,11 @@ auth anywhere, no Program.cs). No honest predicate separates them.
      is decided in code that is not there (same reasoning as the existing custom-base-controller skip).
      Azure Functions keep reporting (AuthorizationLevel is local to the trigger).
    - Node router module: quiet when the project has no app file (express(), listen(), Koa, Fastify, Nest, Hono)
-     and no auth-looking code: the mount (where auth middleware usually goes) is not in the scan.
+     and no auth-looking code: the mount (where auth middleware usually goes) is not in the scan; also quiet when
+     some file mounts auth middleware with `.use(...)` (`js_global_auth`; `authRouter` / `authorsRouter` do not count).
+   - Composition root includes legacy ASP.NET (HttpApplication, GlobalConfiguration, OWIN IAppBuilder, web.config),
+     generic host builders and `WebApplication.Create(`. Checked on the real apps in wt-bench-apps and KryossApi:
+     none is read as a slice.
    - Hook / `--diff` / non-git: unchanged (keeps reporting).
 2. **SQL_INJ low (Node)**: a value declared once as `const x = TABLE.get(k)` / `TABLE[k]` from a `const` Map /
    object literal of string literals is one of those literals; such parts no longer raise the "dynamic SQL" low.
@@ -77,12 +81,18 @@ auth anywhere, no Program.cs). No honest predicate separates them.
    (`$payload['memberId']` from `getContent()`/`all()`/`$_POST`) is that field only, not "the body that may
    hold a password". Secret keys and the whole body still report.
 4. **PATH_TRAVERSAL etc. (PHP taint)**: `preg_replace('/[^0-9\-]/', '', $x)` (delete everything outside a word
-   class) clears path / sql / xss / regex / ldap; cmd too unless '-' is kept (option injection).
-5. Not changed: CSRF_MISSING (fires on benchmark safe MVC controllers, but silencing partial projects costs
-   CWE-352 detections and it never fired on the practice clean cases); EXCEPTION_DETAILS_IN_RESPONSE (error area,
+   class, exactly three arguments) clears path / quoted SQL / xss / regex / ldap; unquoted SQL and cmd only when
+   the class keeps digits only (letters are column names, `--` a comment, '-' an option).
+5. Not changed: CSRF_MISSING. It is the top residual on benchmark safe cases (dropping it: fa_area 11.5 -> 7.1%)
+   but costs 10 security detections (92.3 -> 90.0%: cs/js/php CWE-352 and 4 incidentals) and never fired on the
+   practice clean cases; EXCEPTION_DETAILS_IN_RESPONSE (error area,
    other agent).
 
 ## After
+
+Headline (what score_mini counts: security findings on security-category clean cases):
+practice + exam safe 7/18 -> 0/18; benchmark safe (fa_area) 78/366 (21.3%) -> 42/366 (11.5%).
+The 138-case AG total below includes clean cases of other areas: supporting evidence only.
 
 | Measure | Before | After |
 |---|---|---|
@@ -102,7 +112,7 @@ case). Security-only det_area lost cs-cwe306-01, js-cwe1321-04, js-cwe532-04 (th
 ENDPOINT_NO_AUTH hits on router modules). The other benchmini det_area drop is payment cases (not security).
 
 Tests: run_fixtures.py all green (3 new fixtures), tests/test_projectfacts.py +12 cases, full suite
-`pytest -q -p no:cacheprovider`: 1277 passed, 1010 subtests passed (8m27s).
+`pytest -q -p no:cacheprovider`: 1281 passed, 1010 subtests passed (8m55s).
 
 ## Doubts
 
@@ -112,3 +122,6 @@ Tests: run_fixtures.py all green (3 new fixtures), tests/test_projectfacts.py +1
   (benchmark: 2 security cases). The held-out 240 set may lose a bit more than the benchmark suggests.
 - Remaining practice false alarms are EXCEPTION_DETAILS_IN_RESPONSE (error area, not touched).
 - CSRF_MISSING still fires on partial MVC projects (benchmark safe cases); left as is.
+- Not measured: full apps with a visible root and no auth still fire on every endpoint, and every practice clean
+  case is a slice with no startup file. The vibecoding set (full apps) may move less than the practice numbers.
+- PHP: a non-secret key of the body that itself holds a nested secret object (`$payload['user']`) is now clean.
