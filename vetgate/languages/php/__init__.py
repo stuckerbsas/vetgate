@@ -56,7 +56,7 @@ def analyze(path: Path, source: bytes, focuses: list[str], options: dict) -> tup
         from . import practices
         findings += practices.analyze(root, source, focuses, options.get("thresholds"))
         from ...money import analyze as money_analyze
-        findings += money_analyze(source.decode("utf-8", errors="ignore"), NAME, focuses, root, source)
+        findings += money_analyze(source.decode("utf-8", errors="ignore"), NAME, focuses, root, source, path)
         if "debug" in focuses:
             from .extra import analyze_debug
             findings += analyze_debug(root, source)

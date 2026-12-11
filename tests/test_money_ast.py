@@ -31,7 +31,8 @@ class MoneyAstTest(unittest.TestCase):
     def test_csharp_decimal_literals_and_generic_calls(self):
         cs = ("public class A {\n"
               "  public long Minor(Order o) { var currency = o.Currency; return (long)(o.Price * 100M); }\n"
-              "  public async Task Charge(Order o) { await _gateway.ChargeAsync<Result>(o.Total); }\n"
+              # retried: an app wrapper outside a retry / job is the wrapper's business (r1 pagos)
+              "  public async Task Charge(Order o) { foreach (var attempt in Retries) await _gateway.ChargeAsync<Result>(o.Total); }\n"
               "  void IGateway.Charge(decimal amount) { }\n"
               "  public decimal Pct(decimal p, decimal discount) { return p * discount / 100M; }\n}\n")
         self.assertEqual(run("csharp", cs), {(2, "CURRENCY_MINOR_UNITS"), (3, "CHARGE_NO_IDEMPOTENCY"),

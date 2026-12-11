@@ -23,8 +23,10 @@ SDK_HINT_RE = re.compile(r"(?i)openai|anthropic|@google/(?:genai|generative-ai)|
 HTTP_CALLS = {"fetch", "get", "post", "put", "request", "axios", "got", "ky"}
 LOOPS = {"for_statement", "for_in_statement", "while_statement", "do_statement"}
 ITER_METHODS = {"map", "forEach", "flatMap", "filter", "reduce", "some", "every"}
-LIMIT_RE = re.compile(r"(?i)rate.?limit|throttle|debounce|p-limit|pLimit|bottleneck|quota|\bcache\b|lru|memoiz|"
+LIMIT_RE = re.compile(r"(?i)rate.?limit|throttle|debounce|p-limit|pLimit|bottleneck|quota|memoiz|"
                       r"maxCalls|maxRequests|useMemo|useQuery|swr")
+# a cache counts as code (`const cache = new Map()`, `lru`), not as a word in a comment or a string ('no-cache')
+CACHE_WORD_RE = re.compile(r"(?i)\bcache\b|\blru\b")
 # A cap counts only where it bounds the loop itself (`.slice(0, MAX)` on the iterated list, `i < MAX`, a break on a
 # max), never as a word anywhere in the file: `max_tokens` bounds tokens per call, `MAX_RETRIES` bounds retries.
 CONST_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]*|\d+|(?i:max|limit|cap)\w*|\w*(?:Max|Limit|Cap)")
@@ -197,7 +199,8 @@ def _unbounded_context(call, src: bytes) -> str | None:
 def analyze(root, src: bytes, **_) -> list[dict]:
     code = src.decode("utf-8", errors="ignore")
     sdk_file = bool(SDK_HINT_RE.search(code))
-    limited = bool(LIMIT_RE.search(code))
+    from ...money import mask
+    limited = bool(LIMIT_RE.search(mask(code, "nodejs", strings=False)) or CACHE_WORD_RE.search(mask(code, "nodejs")))
     out = []
     for n in iter_nodes(root):
         if n.type != "call_expression":

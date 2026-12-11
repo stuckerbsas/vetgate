@@ -2,7 +2,7 @@
 
 A paid API call (Google Maps/Places, OpenAI, Anthropic, ... by URL literal, or an OpenAI/Anthropic PHP SDK
 chain like $client->chat()->create()) inside a for/foreach/while loop or an array_map/array_walk callback,
-in a file with no visible rate limit, cache or cap.
+in a file with no visible rate limit, cache or cap (a counter compared with a `$limit` / `$max*` variable is a cap).
 """
 import re
 
@@ -15,7 +15,10 @@ SDK_CHAIN_RE = re.compile(r"(?:->|::)(?:chat|completions|messages|responses|embe
                           r"->generateContent\(|->embedContent\(")
 SDK_HINT_RE = re.compile(r"(?i)openai|anthropic|gemini|googlemaps|mistral|cohere|groq|replicate")
 LIMIT_RE = re.compile(r"(?i)rate.?limit|throttle|RateLimiter|quota|\bcache\b|Cache::|remember\(|memoiz|maxCalls|"
-                      r"maxRequests|array_slice|array_chunk")
+                      r"maxRequests|array_slice|array_chunk|"
+                      # a run cap: a counter compared with a limit / max variable (`if ($generated >= $limit) break;`)
+                      r"(?:>=?|<=?)\s*\$(?!\w*(?:token|retr|attempt|length|len\b|size))\w*(?:limit|max|cap)\w*\b|"
+                      r"\$(?!\w*(?:token|retr|attempt|length|len\b|size))\w*(?:limit|max|cap)\w*\s*(?:>=?|<=?)\s*\$")
 HTTP_FUNCS = {"curl_init", "file_get_contents", "curl_setopt"}
 HTTP_METHODS = {"get", "post", "put", "request", "send"}
 LOOPS = {"for_statement", "foreach_statement", "while_statement", "do_statement"}

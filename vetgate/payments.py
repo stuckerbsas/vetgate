@@ -446,15 +446,80 @@ def _charge_calls(text: str) -> list[tuple[int, int, str]]:
     return out
 
 
+TIP_WORDS = {"tip", "tips", "gratuity", "donation", "donations", "contribution"}
+
+
+def _shadow_lambdas(text: str, tr: "Tracker") -> str:
+    """Same text, with the parameters of iteration lambdas over a server value blanked (same length) when they reuse
+    the name of a request-bound lambda parameter: in `request.Lines.Any(l => ...)` then
+    `order.Lines.Sum(l => l.UnitPrice * l.Quantity)`, the second `l` is the server order line."""
+    names = tr.roots | tr.money
+    out = text
+    for m in re.finditer(r"(?:\?\.|\.|->)\s*(?:" + "|".join(sorted(ITER_CALLS)) + r")\s*\(", text):
+        k = m.start()
+        while k > 0 and (text[k - 1].isalnum() or text[k - 1] in "_$.?!>-"):
+            k -= 1
+        recv = text[k:m.start()]
+        if not recv or any(True for _ in tr.chains(recv)):
+            continue
+        open_p = m.end() - 1
+        close = _balanced(text, open_p)
+        args = text[open_p + 1:close - 1]
+        ps = [p.split(":")[-1] for p in _lambda_params(args)]
+        hit = [p for p in ps if p in names]
+        if not hit:
+            continue
+        seg = out[open_p:close]
+        for p in hit:
+            seg = re.sub(r"(?<![\w$])" + re.escape(p) + r"(?![\w])", "_" * len(p), seg)
+        out = out[:open_p] + seg + out[close:]
+    return out
+
+
+def _refund_bounded(text: str) -> bool:
+    from .money import REFUND_CMP_RE
+    plain = text.replace("=>", "  ").replace("->", "  ")
+    return any(not re.search(r"(?:<|>)=?\s*0\b", c.group(0)) for c in REFUND_CMP_RE.finditer(plain))
+
+
+def _bounded_tips(text: str) -> set[str]:
+    """Tip / donation fields the handler bounds (`request.TipAmount < 0m` rejected): an amount the payer chooses on
+    purpose, not a price taken from the client."""
+    out = set()
+    for m in re.finditer(r"[A-Za-z_$][\w$]*", text):
+        name = m.group(0)
+        if set(tokens(name)) & TIP_WORDS and is_money(name) and re.search(
+                rf"(?<![\w$]){re.escape(name)}\s*(?:<|<=|>=?)\s*0|\b0m?\s*(?:>|>=|<=?)\s*[\w$.\->]*{re.escape(name)}\b|"
+                rf"Math\.Max\s*\(\s*0[^,]*,\s*[\w$.\->]*{re.escape(name)}|max\s*\(\s*0\s*,\s*[\w$.\->]*{re.escape(name)}",
+                text):
+            out.add(name)
+    return out
+
+
 def client_trusted_price(unit: Unit, module: str) -> list[dict]:
     if not unit.endpoint:
+        return []
+    # a refund amount is typed by staff on purpose: once the handler bounds it by what was captured
+    # (`WHERE refunded_cents + $1 <= captured_cents`, `amount > captured - refunded`) it is not a price
+    if set(tokens(unit.name + " " + unit.context)) & {"refund", "refunds", "refunded"} and _refund_bounded(unit.text):
         return []
     charges = _charge_calls(unit.text)
     if not charges and not _checkout_context(unit):
         return []
+    tips = _bounded_tips(unit.text)
+    if tips:  # the bounded tip is not a client price: a total that only adds it stays server-side
+        unit = Unit(name=unit.name, context=unit.context, text=re.sub(
+            r"(?<![\w$])(?:" + "|".join(map(re.escape, sorted(tips))) + r")\b",
+            lambda x: "Tip" + "_" * (len(x.group(0)) - 3), unit.text), line=unit.line, endpoint=unit.endpoint,
+            roots=unit.roots, money=unit.money - tips, guard_text=unit.guard_text)
     tr = Tracker(unit)
     if not tr.money and not tr.roots:
         return []
+    shadowed = _shadow_lambdas(unit.text, tr)
+    if shadowed != unit.text:
+        unit = Unit(name=unit.name, context=unit.context, text=shadowed, line=unit.line, endpoint=unit.endpoint,
+                    roots=unit.roots, money=unit.money, guard_text=unit.guard_text)
+        tr = Tracker(unit)
     text = unit.text
     if VALIDATE_RE.search(text) or _compared(unit, tr):
         return []
@@ -611,6 +676,12 @@ PARSE_EVENT_RE = re.compile(r"(?i)\bEventUtility\s*\.\s*ParseEvent\s*\(|\bEvent:
                             r"JsonSerializer\.Deserialize\w*\s*<\s*\w*Event\w*\s*>\s*\(|"
                             r"\b(?:const|let|var)\s+\w*(?:event|payload|notification)\w*\s*=\s*req\s*\.\s*body\s*"
                             r"(?:as\s+[\w<>\[\]]+\s*)?;")
+# a verifier mounted on the webhook route itself (`router.post('/paddle', verifyPaddle, handler)`,
+# `[ServiceFilter(typeof(ValidateStripeSignature))]`): the provider cannot log in, so a verify* / validate* step on a
+# payment webhook route is the signature / HMAC check. Only the middleware / attribute slot counts, never the body.
+VERIFIER_MW_RE = re.compile(r"(?<![\w$.])(?:verify|validate|authenticate)(?!(?:Jwt|Token|User|Session|Login|Admin|Role|"
+                            r"Body|Schema|Input|Request|Dto|Params|Query|Csrf)\b)[A-Z]\w*|"
+                            r"(?<![\w$.])(?:verify|validate)_\w+")
 SECRET_NAME_RE = re.compile(r"(?i)\b\w*(?:webhook|signing|endpoint)_?secret\w*\b")
 
 
@@ -660,7 +731,7 @@ def payment_webhook_unverified(unit: Unit, file_text: str, module: str) -> list[
     if not sinks and not body_status:
         return []
     if SIGNATURE_RE.search(text) or SIGNATURE_RE.search(unit.guard_text) or SIGNATURE_RE.search(file_text) or \
-            _secret_used(text + "\n" + unit.guard_text + "\n" + file_text):
+            VERIFIER_MW_RE.search(unit.guard_text) or _secret_used(text + "\n" + unit.guard_text + "\n" + file_text):
         return []
     fetch = FETCH_RE.search(text)
     if fetch:
@@ -712,13 +783,13 @@ RACE_GUARD_RE = re.compile(
     r"Serializable|RowVersion|ConcurrencyCheck|IsConcurrencyToken|ConcurrencyToken|DbUpdateConcurrencyException|"
     r"advisory_?x?_?lock|sp_getapplock|GET_LOCK\(|FOR\s+SHARE|P2002|23505|ER_DUP_ENTRY|UniqueConstraint|"
     r"DuplicateKey|unique_?violation|E11000|IntegrityError|Redlock|\bsetnx\b|acquire_?lock|AcquireLock|"
-    r"distributed_?lock|\bxmin\b|optimistic")
+    r"distributed_?lock|\bxmin\b|optimistic|PESSIMISTIC_(?:WRITE|READ)")
 LOCK_GUARD_RE = re.compile(
     r"(?i)FOR\s+UPDATE|UPDLOCK|HOLDLOCK|ROWLOCK|lockForUpdate|sharedLock|LOCK\.UPDATE|lock\s*:\s*true|"
     r"Serializable|RepeatableRead|REPEATABLE\s+READ|RowVersion|ConcurrencyCheck|IsConcurrencyToken|ConcurrencyToken|"
     r"DbUpdateConcurrencyException|advisory_?x?_?lock|sp_getapplock|GET_LOCK\(|FOR\s+SHARE|P2002|23505|ER_DUP_ENTRY|"
     r"UniqueConstraint|DuplicateKey|unique_?violation|E11000|IntegrityError|Redlock|\bsetnx\b|acquire_?lock|"
-    r"AcquireLock|distributed_?lock|\bxmin\b|optimistic|isolation")
+    r"AcquireLock|distributed_?lock|\bxmin\b|optimistic|isolation|PESSIMISTIC_(?:WRITE|READ)")
 USER_RE = re.compile(r"(?i)user_?id|customer_?id|account_?id|member_?id|\buser\b|\$user\b|auth\(\)|current_?user|"
                      r"per_?(?:customer|user|account)|"
                      r"User\.(?:Identity|FindFirst|Claims)|GetUserId|claims|session\s*(?:\.|\[|->)\s*['\"]?user")
@@ -853,7 +924,9 @@ def coupon_reuse_race(unit: Unit, file_text: str, module: str) -> list[dict]:
                        "id = ? AND used = false (or uses < max_uses) and check the affected rows, or lock the row.")
             f["module"] = module
             out.append(f)
-        if counter and not per_user:
+        # a counter whose redemption is locked: what is left is a business policy (how many uses one account may
+        # take), not a race; reported only next to an unguarded write
+        if counter and not per_user and (not guarded or tx_only):
             f = make_finding(
                 "COUPON_REUSE_RACE", line, severity="low", confidence=0.5,
                 source=f"multi-use {cv} redeemed in {unit.name or 'function'}",
