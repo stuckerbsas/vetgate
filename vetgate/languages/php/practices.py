@@ -49,7 +49,9 @@ def _self_call(fn, src: bytes):
     return None
 
 
-_TRUE_RE = re.compile(r"(?i)^(?:true|1|['\"](?:1|on|true|stdout)['\"])$")
+_TRUE_RE = re.compile(r"(?i)^(?:true|1|['\"](?:1|on|true|stdout)['\"])$|"
+                      # r3-err: read from the environment but defaulting to on: env('APP_DEBUG', true)
+                      r"^(?:\(bool\)\s*)?env\(\s*['\"]APP_DEBUG['\"]\s*,\s*(?:true|1|['\"](?:1|true|on)['\"])\s*\)$")
 
 
 def _debug_error_details(n, src: bytes, path) -> dict | None:

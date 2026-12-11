@@ -293,6 +293,19 @@ def analyze_more(root, src: bytes) -> list[dict]:
                         reason=("Exceptions vanish and work is killed on shutdown; await it or use a hosted "
                                 "service / background queue."),
                     ))
+            elif name == "UseSetting" and _detailed_errors_setting(n, src):
+                # r3-err: UseSetting(WebHostDefaults.DetailedErrorsKey, "true") renders exception details like the
+                # developer page
+                cond = enclosing(n, {"if_statement"})
+                if cond is None or not re.search(r"IsDevelopment|IsEnvironment", node_text(
+                        cond.child_by_field_name("condition") or cond, src)):
+                    out.append(make_finding(
+                        "DEV_EXCEPTION_PAGE_UNGUARDED", line_of(n),
+                        source="UseSetting(DetailedErrorsKey, \"true\")", guard="detailed errors on in every environment",
+                        sink="error pages in production",
+                        reason="Detailed errors show exception messages and stack traces to anyone; enable them only "
+                               "under env.IsDevelopment() (or via appsettings.Development.json).",
+                    ))
             elif name == "UseDeveloperExceptionPage":
                 cond = enclosing(n, {"if_statement"})
                 if cond is None or "IsDevelopment" not in node_text(cond.child_by_field_name("condition") or cond, src):
@@ -303,3 +316,9 @@ def analyze_more(root, src: bytes) -> list[dict]:
                         reason="The developer page shows stack traces, source and config to anyone in production.",
                     ))
     return out
+
+
+def _detailed_errors_setting(n, src: bytes) -> bool:
+    """UseSetting(WebHostDefaults.DetailedErrorsKey, "true") / UseSetting("detailedErrors", "true")."""
+    txt = re.sub(r"\s+", "", node_text(n, src))
+    return bool(re.search(r"UseSetting\((?:WebHostDefaults\.DetailedErrorsKey|\"detailedErrors\"),\"true\"\)", txt, re.I))
