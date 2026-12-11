@@ -13,7 +13,9 @@ errors or the bytes are not clean UTF-8) still run on the masked text below.
 
 MONEY_FLOAT                low  a money value typed / cast / computed as binary floating point (C# double/float,
                                 PHP float, JS dollars from cents or times a fractional rate, not rounded)
-CHARGE_NO_IDEMPOTENCY      low  a payment-gateway charge / capture call with no idempotency key (or an explicit null)
+CHARGE_NO_IDEMPOTENCY      low  a payment-gateway charge / capture call with no idempotency key (or an explicit null);
+                                an app's own wrapper only when its declaration offers a key the call leaves out, or
+                                when the call is retried (retry loop / policy, queued / scheduled job)
 PAID_CALL_UNCAPPED         low  a paid call (SMS, LLM, geocoding, e-mail / PDF provider) inside a loop or a .map /
                                 array_map callback, with no cap, cache, quota or rate limit in the function
 PAID_CALL_NO_CACHE         low  a geocoding / places / distance lookup on a request path with no cache in the file
@@ -25,6 +27,7 @@ CLIENT_DISCOUNT_UNBOUNDED  low  a discount percentage applied as `(1 - discount)
 """
 import re
 import threading
+from pathlib import Path
 
 from .core import make_finding, short
 from .money_ast import OPERAND_TYPES
@@ -256,7 +259,82 @@ IDEMP_RE = re.compile(r"(?i)idempot|PayPal-Request-Id")
 IDEMP_NULL_RE = re.compile(r"(?i)idempot\w*['\"]?\s*(?:[:=]|=>)\s*(?:null|undefined|None|\"\"|''|string\.Empty)\b")
 BARE_CHARGE_RE = re.compile(r"(?<![\w$.>:])(?<!function )(?<!function\* )\b(createCharge|chargeCard|chargeCustomer|capturePayment|"
                             r"createPayment(?:Intent)?|chargePaymentMethod)\s*\(")
+ROUTE_RECV_RE = re.compile(r"(?i)(?:^|[^\w$.])(?:app|router|\w*Router|server|fastify|Route|\$app|\$router)\s*$")
 HTTP_POST_RE = re.compile(r"(?i)(?:\.|->)\s*(?:post|send|request|fetch)\s*\(|\bfetch\s*\(|PostAsync|PostAsJsonAsync")
+
+
+SDK_BRAND_RE = re.compile(r"(?i)stripe|braintree|adyen|square|paypal|mollie|razorpay|mercadopago|checkout\.com|"
+                          r"paymentIntents|charges\b")
+# the charge is re-run on failure: a retry loop / policy, or a queued / scheduled job (redelivered after a crash)
+RETRY_FN_RE = re.compile(r"(?i)retr(?:y|ies|ied)|\battempts?\b|attempt\s*(?:<|\+\+|=)|backoff|\bPolly\b|Resilience|"
+                         r"WaitAndRetry|\$tries\b|\btries\b")
+RETRY_FILE_RE = re.compile(r"(?i)\bShouldQueue\b|\$tries\b|\bIJob\b|\bBackgroundService\b|\bIHostedService\b|"
+                           r"AutomaticRetry|Hangfire|bullmq|\bnew\s+Worker\s*\(|@Processor\b|@Process\s*\(|"
+                           r"\bQueueTrigger\b|\bTimerTrigger\b|\bIConsumer\b|ServiceBusProcessor|\bcron\b|"
+                           r"\bschedule\s*\(|RetryStrategy|retryPolicy|maxAttempts|\battempts\s*:")
+RETRY_NAME_RE = re.compile(r"(?i)(?:^|[^a-z])(?:jobs?|workers?|consumers?|queues?|cron|scheduled?|scheduler|"
+                           r"recurring|batch|retry|retries|renewals?)(?:[^a-z]|$)|[a-z](?:Job|Worker|Consumer|Queue|"
+                           r"Scheduler|Renewal)s?(?:[^a-z]|$)")
+
+
+def _top_args(args: str) -> list[str]:
+    """Top-level comma-separated pieces of an argument / parameter list (without the outer parentheses)."""
+    out, depth, cur = [], 0, []
+    for ch in args:
+        if ch in "([{<" and not (ch == "<" and cur and cur[-1] == " "):
+            depth += 1
+        elif ch in ")]}>" and depth > 0 and not (ch == ">" and cur and cur[-1] in "=-"):
+            depth -= 1
+        if ch == "," and depth == 0:
+            out.append("".join(cur))
+            cur = []
+            continue
+        cur.append(ch)
+    if "".join(cur).strip():
+        out.append("".join(cur))
+    return out
+
+
+def _key_param(params: str, body: str) -> int | None:
+    """Index of the idempotency-key parameter of a declaration; -1 when the key travels inside a parameter object
+    (`input.idempotencyKey` read in the body, or an inline object type that declares it); None: no key parameter."""
+    parts = _top_args(params)
+    for i, p in enumerate(parts):
+        if IDEMP_RE.search(p):
+            return -1 if re.search(r"[{]", p) else i
+    for p in parts:
+        nm = re.findall(r"\$?[A-Za-z_]\w*", p.split("=")[0].split(":")[0])
+        if nm and re.search(rf"(?<![\w$]){re.escape(nm[-1])}\s*(?:\?\.|\.|->|\[)\s*['\"]?idempot", body, re.I):
+            return -1
+    return None
+
+
+def _wrapper_verdict(call_seg: str, meth: str, lang: str, file_m: str, fn_m: str) -> bool:
+    """An app's own gateway wrapper (`_billing.ChargeAsync(...)`, `$this->gateway->charge(...)`, `createCharge({...})`)
+    called with no key in the function. True: report. The key is the wrapper's business when its declaration takes
+    none; the call is reported when a declaration offers a key and the call leaves it out, or when the charge runs
+    in a retried context (retry loop / policy, queued or scheduled job) and no declaration sets a key itself."""
+    from .projectdefs import find_declarations
+    decls = find_declarations(getattr(_STATE, "path", None), lang, meth, file_m)
+    open_p = call_seg.find("(")
+    args = call_seg[open_p + 1:call_seg.rfind(")")] if open_p >= 0 else ""
+    nargs = len(_top_args(args))
+    offers = False
+    for params, body in decls:
+        k = _key_param(params, body)
+        if k is None:
+            if IDEMP_RE.search(body):
+                return False  # the wrapper sets its own key
+            continue
+        offers = True
+        if k >= 0 and nargs > k and not re.fullmatch(r"\s*(?:null|undefined|None|''|\"\")\s*", _top_args(args)[k]):
+            return False  # passed by position
+    if offers:
+        return True
+    path = getattr(_STATE, "path", None) or ""
+    # fn_m has its strings blanked: "Payment attempt failed" in a log line is not a retry
+    return bool(RETRY_FN_RE.search(fn_m) or RETRY_FILE_RE.search(file_m) or
+                RETRY_NAME_RE.search(Path(str(path)).stem) or RETRY_NAME_RE.search(Path(str(path)).parent.name))
 
 
 def charge_no_idempotency(code: str, m: str, lang: str, fns) -> list[dict]:
@@ -272,26 +350,34 @@ def charge_no_idempotency(code: str, m: str, lang: str, fns) -> list[dict]:
                 continue
             if CHARGE_METH_RE.match(meth) and CHARGE_RECV_RE.search(recv + meth):
                 end = _call_args(body_m, paren)
-                hits.append((s, body_c[s:end], f"{recv.strip()}{meth}"))
+                hits.append((s, body_c[s:end], f"{recv.strip()}{meth}",
+                             None if SDK_BRAND_RE.search(recv) else meth))
             elif re.match(r"(?i)(?:create|confirm)(?:Async)?$", meth) and SDK_CHARGE_RECV_RE.search(recv):
                 if "intent" not in recv.lower() or meth.lower().startswith("confirm") or SDK_CONFIRM_RE.search(body_m):
                     end = _call_args(body_m, paren)
-                    hits.append((s, body_c[s:end], f"{recv.strip()}{meth}"))
+                    hits.append((s, body_c[s:end], f"{recv.strip()}{meth}", None))
         # an app's own helper called without a receiver: `await createCharge({ amountCents, ... })`
         for mm in BARE_CHARGE_RE.finditer(body_m):
             end = _call_args(body_m, mm.end() - 1)
-            hits.append((mm.start(), body_c[mm.start():end], mm.group(1)))
+            hits.append((mm.start(), body_c[mm.start():end], mm.group(1), mm.group(1)))
         for mm in HTTP_POST_RE.finditer(body_m):
+            if ROUTE_RECV_RE.search(body_m[max(0, mm.start() - 40):mm.start()]):
+                continue  # `router.post('/webhooks/payments', ...)` registers a route, it sends nothing
             end = _call_args(body_m, body_m.find("(", mm.start()))
             seg = body_c[mm.start():end]
             if CHARGE_URL_RE.search(seg):
-                hits.append((mm.start(), seg, "POST " + CHARGE_URL_RE.search(seg).group(0).strip("'\"`")[:40]))
+                hits.append((mm.start(), seg, "POST " + CHARGE_URL_RE.search(seg).group(0).strip("'\"`")[:40], None))
         if not hits:
             continue
-        null_m = IDEMP_NULL_RE.search(body_c)
+        # `?string $idempotencyKey = null` in the signature is an optional parameter, not a key set to null
+        body_start = body_m.find("{")
+        null_m = next((x for x in IDEMP_NULL_RE.finditer(body_c) if x.start() > body_start), None)
         has_key = bool(IDEMP_RE.search(body_c)) and not null_m
-        for pos, seg, what in hits:
+        for pos, seg, what, wrapper in hits:
             if has_key:
+                continue
+            if wrapper and not (null_m and abs(line_at(body_c, null_m.start()) - line_at(body_c, pos)) <= 6) and \
+                    not _wrapper_verdict(seg, wrapper, lang, code, body_m):
                 continue
             pos_abs = a + (null_m.start() if null_m and abs(line_at(body_c, null_m.start()) - line_at(body_c, pos)) <= 6
                            else pos)
@@ -436,7 +522,8 @@ UPDATE_SET_RE = re.compile(r"(?is)\bUPDATE\s+[\[\"`]?(?P<table>\w+)[\]\"`]?\s+SE
 RACE_GUARD_RE = re.compile(
     r"(?i)isolation|RepeatableRead|REPEATABLE\s+READ|FOR\s+UPDATE|UPDLOCK|HOLDLOCK|lockForUpdate|sharedLock|"
     r"LOCK\.UPDATE|lock\s*:\s*true|Serializable|RowVersion|ConcurrencyCheck|ConcurrencyToken|\bxmin\b|optimistic|"
-    r"advisory_?x?_?lock|sp_getapplock|GET_LOCK\(|\bversion\s*=|Redlock|acquire_?lock|AcquireLock")
+    r"advisory_?x?_?lock|sp_getapplock|GET_LOCK\(|\bversion\s*=|Redlock|acquire_?lock|AcquireLock|"
+    r"PESSIMISTIC_(?:WRITE|READ)|LockMode\b")
 STRING_RE = re.compile(r"""@?"(?:[^"\\]|\\.|"")*"|'(?:[^'\\]|\\.)*'|`[^`]*`""", re.S)
 
 
@@ -577,6 +664,11 @@ def balance_object_update(code: str, m: str, lang: str, fns) -> list[dict]:
                          rf"{re.escape(field)}"
                 if not check or re.search(atomic, code[a:b]):
                     continue
+                # the entity carries a concurrency token in its own file (`[Timestamp] RowVersion` on CreditAccount):
+                # the second writer fails instead of overwriting
+                from .projectdefs import field_has_token
+                if field_has_token(getattr(_STATE, "path", None), field, obj):
+                    continue
                 line = line_at(code, a + mm.start())
                 out.append(_f("BALANCE_LOST_UPDATE", line, lang,
                               source=f"{obj}.{field} read and checked, then written back as a value",
@@ -688,6 +780,36 @@ FROM_REQ_RE = re.compile(r"(?i)\$request\b|\$_(?:POST|GET|REQUEST)|\breq\s*\.\s*
                          r"\[FromBody\]|\bdto\b|\binput\s*\.|\bparsed\w*\s*\.\s*data")
 
 
+def _bounded_in_helper(m: str, lang: str, before: str, v: str) -> bool:
+    """The amount is handed, before the refund, to a function of the same file that compares the matching parameter
+    (`$refund = $this->reserveRefund($id, $amountCents)` where reserveRefund checks `$amountCents > captured -
+    refunded` under a lock)."""
+    from .projectdefs import declarations
+    if "." in v:
+        return False
+    for cm in re.finditer(r"(?<![\w$])([A-Za-z_]\w*)\s*\(", before):
+        name = cm.group(1)
+        if name in ("if", "for", "foreach", "while", "switch", "catch", "function", "fn", "return", "await"):
+            continue
+        close = _call_args(before, cm.end() - 1)
+        args = [x.strip().lstrip("$") for x in _top_args(before[cm.end():close - 1])]
+        if v.lstrip("$") not in args:
+            continue
+        idx = args.index(v.lstrip("$"))
+        for params, body in declarations(m, lang, name):
+            ps = _top_args(params)
+            if idx >= len(ps) or not body:
+                continue
+            pn = re.findall(r"\$?[A-Za-z_]\w*", ps[idx].split("=")[0].split(":")[0])
+            if not pn:
+                continue
+            pv = re.escape(pn[-1])
+            if re.search(rf"(?<![\w$]){pv}\s*(?:>|>=|<|<=)(?!=)|(?:>|>=|<|<=)\s*{pv}\b|"
+                         rf"\b(?:min|Math\.min|Math\.Min)\s*\([^;]*{pv}", body):
+                return True
+    return False
+
+
 def refund_unbounded(code: str, m: str, lang: str, fns) -> list[dict]:
     out = []
     for a, b in fns:
@@ -708,7 +830,7 @@ def refund_unbounded(code: str, m: str, lang: str, fns) -> list[dict]:
                 bounded = re.search(rf"{vr}\s*(?:>|>=|<|<=)(?!=)|(?:>|>=|<|<=)\s*{vr}\b|\b(?:min|max|Math\.min|"
                                     rf"Math\.Min|clamp)\s*\([^;]*{vr}|\bmax\s*:|'max:|\.max\s*\(|"
                                     rf"refundable\w*\s*(?:<|>)|LessThanOrEqual", fn)
-                if bounded:
+                if bounded or _bounded_in_helper(m, lang, fn[:mm.start()], v):
                     continue
                 out.append(_f("REFUND_UNBOUNDED", line_at(code, a + mm.start()), lang,
                               source=f"refund amount {v} from the request",
@@ -1052,19 +1174,22 @@ HINT_RE = re.compile(r"(?i)price|amount|total|cents|dollar|charge|capture|paymen
 LAST_MODE = None  # "ast" / "regex": which path the last analyze() took (tests and tooling)
 
 
-def analyze(code: str, lang: str, focuses, root=None, source: bytes | None = None) -> list[dict]:
+def analyze(code: str, lang: str, focuses, root=None, source: bytes | None = None, path=None) -> list[dict]:
     """root / source: the tree-sitter root node and the bytes the pack parsed. Without them (or with parse errors)
-    every rule runs on the regex path."""
+    every rule runs on the regex path. path: the analyzed file, for the project-wide lookups of vetgate/projectdefs.py
+    (a wrapper's declaration, an entity's concurrency token); None: single file only."""
     global LAST_MODE
     if "practices" not in focuses or not HINT_RE.search(code):
         return []
     from .money_ast import build
     _STATE.ast = build(root, source, code, lang)
+    _STATE.path = path
     LAST_MODE = "regex" if _STATE.ast is None else "ast"
     try:
         return _analyze(code, lang)
     finally:
         _STATE.ast = None
+        _STATE.path = None
 
 
 def _analyze(code: str, lang: str) -> list[dict]:
