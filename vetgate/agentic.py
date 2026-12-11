@@ -403,6 +403,105 @@ def _broad_catch(root, src, masked, lang, focuses, modules):
     return out
 
 
+# ------------------------------------------------------------------ CATCH_REPORTS_SUCCESS
+# r1-err: a catch that answers the failure with a success claim (`catch { return Ok(new { saved = true }); }`,
+# `res.status(200).json({ queued: true })`, `new JsonResponse(['saved' => true], 200)`): the caller is told the work
+# was done when it failed. The flag must be a done-word set to true; error statuses, rethrows and duplicate /
+# conflict catches (idempotent "already done") are quiet.
+SUCCESS_FLAG_RE = re.compile(
+    r"""["']?\b(?:saved|queued|success|succeeded|successful|created|processed|sent|accepted|completed|enqueued|stored|"""
+    r"""persisted|confirmed|delivered|published|synced|paid|charged|submitted|scheduled|updated|deleted|ok)\b["']?"""
+    r"""\s*(?::|=>|=)\s*true\b""", re.I)
+ERROR_STATUS_RE = re.compile(r"(?:status(?:Code)?\s*(?:\(|[:=])\s*|StatusCode\s*\(\s*|,\s*)[45]\d\d\b|"
+                             r"\b(?:BadRequest|NotFound|Problem|Conflict|UnprocessableEntity|Unauthorized|Forbid)\s*\(",
+                             re.I)
+IDEMPOTENT_CATCH_RE = re.compile(r"(?i)duplicate|conflict|already|unique|concurrency")
+
+
+def _catch_reports_success(root, src, masked, lang, module):
+    out = []
+    for c in _walk(root, CATCH_TYPES):
+        body = c.child_by_field_name("body") or next((x for x in c.children if x.type in {"block", "statement_block",
+                                                                                          "compound_statement"}), None)
+        if body is None or any(True for _ in _walk(body, THROW_TYPES)):
+            continue
+        head = _text(src, c)[:body.start_byte - c.start_byte]
+        if IDEMPOTENT_CATCH_RE.search(head):
+            continue
+        raw = _text(src, body)
+        m = SUCCESS_FLAG_RE.search(raw)
+        if not m or ERROR_STATUS_RE.search(raw) or not re.search(r"\breturn\b|\.(?:json|send)\s*\(", raw):
+            continue
+        # the flag sits in code, not in a comment or a string value (masked keeps the layout)
+        b0 = body.start_byte + len(raw[:m.start()].encode("utf-8"))
+        b1 = body.start_byte + len(raw[:m.end()].encode("utf-8"))
+        if not re.search(rb"(?::|=>|=)\s*true\b", masked[b0:b1]):
+            continue
+        line = _line(body) + raw[:m.start()].count("\n")
+        out.append(make_finding(
+            "CATCH_REPORTS_SUCCESS", line, severity="low", source=f"catch answers with {short(m.group(0), 40)}",
+            guard="the failure is reported to the caller as success",
+            sink="caller / client state",
+            reason="The client believes the work was done (saved, queued, sent) when it failed: data is silently "
+                   "lost. Return an error status (500 / 503) or rethrow, and log the exception.") | {"module": module})
+    return out
+
+# ------------------------------------------------------------------ CATCH_RETURNS_NULL
+# r1-err: a data-access / remote call whose every failure becomes "not found": `try { ...query... } catch { return
+# null; }`. The caller answers 404 / "no such vendor" during an outage. Only a catch whose whole body is
+# `return null` (no log, no comment) of a broad or infrastructure exception, around a database / HTTP call.
+NULL_ONLY_RE = re.compile(r"^\{\s*return\s+(?:null|NULL|undefined|default|None)\s*;?\s*\}$")
+IO_CALL_RE = re.compile(r"\.\s*(?:query|execute|prepare|fetch\w*|Query\w*|Execute\w*|Find(?:Async|One|ById|Many|All)?|First(?:OrDefault)?(?:Async)?|Single(?:OrDefault)?(?:Async)?|"
+                        r"ToList\w*|findOne|findUnique|findFirst|findById|findByPk|select|get(?:Async)?|request|"
+                        r"Get\w*Async|Send\w*Async)\s*[(<]|\bfetch\s*\(|\baxios\b|\bcurl_exec\s*\(")
+INFRA_CATCH_RE = re.compile(r"(?i)^\\?(?:[\w\\.]*[\\.])?(?:Exception|Throwable|Error|SystemException|TimeoutException|"
+                            r"\w*(?:PDO|Sql|SQL|Db|DB|Database|Query|Connection|Driver|Http|Socket|IO|Timeout)\w*(?:Exception|Error))$")
+
+
+def _catch_types(c, src, lang) -> list[str]:
+    if lang == "csharp":
+        decl = next((x for x in c.children if x.type == "catch_declaration"), None)
+        typ = decl.child_by_field_name("type") if decl is not None else None
+        return [_text(src, typ).strip()] if typ is not None else []
+    if lang == "php":
+        tl = c.child_by_field_name("type")
+        return [t.strip() for t in _text(src, tl).split("|")] if tl is not None else []
+    return []
+
+
+def _catch_returns_null(root, src, masked, lang, module):
+    out = []
+    for c in _walk(root, CATCH_TYPES):
+        body = c.child_by_field_name("body") or next((x for x in c.children if x.type in {"block", "statement_block",
+                                                                                          "compound_statement"}), None)
+        # an explaining comment inside the block (not a trailing one on the `catch {` line) marks it as intended
+        if body is None or any(_line(x) > _line(body) for x in _walk(body, COMMENT_TYPES)):
+            continue
+        if not NULL_ONLY_RE.match(" ".join(masked[body.start_byte:body.end_byte].decode("utf-8", "ignore").split())):
+            continue
+        if lang == "csharp" and any(x.type == "catch_filter_clause" for x in c.children):
+            continue
+        types = _catch_types(c, src, lang)
+        if types and not all(INFRA_CATCH_RE.match(t) for t in types):
+            continue  # a specific domain exception (NotFoundException, KeyNotFound...) can mean "absent"
+        tr = c.parent
+        while tr is not None and tr.type not in {"try_statement", "try_expression"}:
+            tr = tr.parent
+        tbody = tr.child_by_field_name("body") if tr is not None else None
+        if tbody is None:
+            tbody = next((x for x in (tr.children if tr is not None else []) if x.type in {"block", "statement_block",
+                                                                                           "compound_statement"}), None)
+        if tbody is None or not IO_CALL_RE.search(masked[tbody.start_byte:tbody.end_byte].decode("utf-8", "ignore")):
+            continue
+        out.append(make_finding(
+            "CATCH_RETURNS_NULL", _line(c), severity="low",
+            source=f"catch {'(' + ' | '.join(types) + ') ' if types else ''}{{ return null; }} around a data / remote call",
+            guard="every failure (outage, timeout, SQL error) becomes \"not found\", with no log",
+            sink="callers answer 404 / empty during an outage",
+            reason="Let infrastructure errors propagate to the error handler (or log and rethrow); return null "
+                   "only when the query found nothing.") | {"module": module})
+    return out
+
 # ------------------------------------------------------------------ NOT_IMPLEMENTED_STUB
 
 NOT_IMPL_RE = re.compile(r"(?i)NotImplementedException|not\s*(?:yet\s*)?implemented|\bunimplemented\b|implement\s+me|"
@@ -680,6 +779,8 @@ def analyze(root, src: bytes, lang: str, path: Path, focuses: list[str], is_test
             out += _broad_catch(root, src, masked, lang, focuses, modules)
         if "quality" in focuses:
             out += _not_implemented(root, src, masked, lang, modules["quality"])
+            out += _catch_reports_success(root, src, masked, lang, modules["quality"])
+            out += _catch_returns_null(root, src, masked, lang, modules["quality"])
         if "practices" in focuses:
             out += _gate_bypass(root, src, comments, strings, lang, modules["practices"], path, is_test, diff)
     except RecursionError:  # pragma: no cover - pathological input

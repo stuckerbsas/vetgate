@@ -27,7 +27,17 @@ def _f(rule, node, sev, module, **kw):
     return f
 
 
-def analyze_security(root, src: bytes, taint: TaintAnalyzer) -> list[dict]:
+def _mount_unknown(path, code: str) -> bool:
+    """Whether a router module's routes are protected is decided where the app mounts it: quiet when some file mounts
+    auth middleware with `.use(...)`, or when the app file is not in the scan and the project shows no authentication
+    anywhere. Only a completed project walk proves it; hook / --diff scope and non-git paths answer False."""
+    if path is None:
+        return False
+    from ...projectfacts import proves_absent, proves_fact
+    return proves_fact(path, "js_global_auth") or proves_absent(path, ("js_app_root", "js_auth_used"), code)
+
+
+def analyze_security(root, src: bytes, taint: TaintAnalyzer, path=None) -> list[dict]:
     code = src.decode("utf-8", errors="ignore")
     out = []
     no_comments = re.sub(r"/\*.*?\*/|//[^\n]*", "", code, flags=re.S)
@@ -85,7 +95,8 @@ def analyze_security(root, src: bytes, taint: TaintAnalyzer) -> list[dict]:
                                          "catastrophic backtracking (ReDoS); use includes()/indexOf() or escape it."))
         # ENDPOINT_NO_AUTH (low)
         if n.type == "call_expression" and name in MUTATING and ROUTER_RE.match(recv) and len(args) == 2 and \
-                args[0].type in STRING_NODES and args[1].type in FUNCTION_LIKE and not file_has_auth:
+                args[0].type in STRING_NODES and args[1].type in FUNCTION_LIKE and not file_has_auth and \
+                not _mount_unknown(path, code):
             out.append(_f("ENDPOINT_NO_AUTH", n, "low", "nodejs-security",
                           source=f"{recv}.{name}({literal_text(args[0], src)!r}) with no middleware",
                           guard="no authentication middleware in the route or the file",
@@ -305,8 +316,11 @@ def analyze_practices(root, src: bytes, focuses: list[str], thresholds: dict | N
             if name in MUTATING | {"get", "all", "use"} and ROUTER_RE.match(recv) and \
                     any(c.type == "await_expression" for c in inner) and not any(c.type == "try_statement" for c in inner):
                 if not project_safe:
+                    # r1-err: only Express 4 loses a rejected await (Express 5, the npm default since 2025, forwards it
+                    # to the error middleware). The version is knowable only from a package.json in the walked project:
+                    # unknown (no manifest, hook / --diff scope, lone file) counts as handled, like the C# rule.
                     from ...projectfacts import proves_fact
-                    project_safe.append(proves_fact(path, "js_async_errors"))
+                    project_safe.append(proves_fact(path, "js_async_errors") or not proves_fact(path, "js_express4"))
                 if project_safe[0]:
                     continue
                 out.append(_f("ASYNC_NO_TRY_CATCH", n, "low", "nodejs-quality", source=f"async {recv}.{name} handler",

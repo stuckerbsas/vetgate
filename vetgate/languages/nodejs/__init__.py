@@ -50,7 +50,7 @@ def analyze(path: Path, source: bytes, focuses: list[str], options: dict) -> tup
         findings += cost.analyze(root, source)
         from . import extra
         from .common import analyzer_for
-        findings += extra.analyze_security(root, source, analyzer_for(root, source))
+        findings += extra.analyze_security(root, source, analyzer_for(root, source), path)
         from . import hardening, payments
         findings += hardening.analyze(root, source, path)
         findings += payments.analyze(root, source, path)
@@ -61,7 +61,7 @@ def analyze(path: Path, source: bytes, focuses: list[str], options: dict) -> tup
         findings += practices.analyze(root, source, focuses)
         findings += extra.analyze_practices(root, source, focuses, options.get("thresholds"), path)
         from ...money import analyze as money_analyze
-        findings += money_analyze(source.decode("utf-8", errors="ignore"), NAME, focuses, root, source)
+        findings += money_analyze(source.decode("utf-8", errors="ignore"), NAME, focuses, root, source, path)
         if "quality" in focuses:
             from ...core import overlong_file
             findings += overlong_file(source, NAME, (options.get("thresholds") or {}).get("overlong_file_lines"))

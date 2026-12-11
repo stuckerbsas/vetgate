@@ -43,6 +43,18 @@ def analyze(root, src: bytes, code: str, **_) -> list[dict]:
                         reason=("Exceptions from async void cannot be awaited or caught by the caller and crash the "
                                 "process; return Task instead."),
                     ))
+        elif t == "member_access_expression" and n.parent is not None and n.parent.type != "invocation_expression":
+            # r1-err: `_repo.GetAsync(id).Result` blocks like .Wait() (a property, so not an invocation)
+            nm, obj = n.child_by_field_name("name"), n.child_by_field_name("expression")
+            if nm is not None and node_text(nm, src) == "Result" and obj is not None and \
+                    obj.type == "invocation_expression" and invocation_name(obj, src)[1].endswith("Async"):
+                out.append(make_finding(
+                    "SYNC_OVER_ASYNC", line_of(n),
+                    source=f"{invocation_name(obj, src)[1]}(...).Result",
+                    guard="blocking wait on a Task instead of await",
+                    sink="thread pool / request thread",
+                    reason="Blocking on async work starves the thread pool and can deadlock; make the caller async and await.",
+                ))
         elif t == "invocation_expression":
             recv, name = invocation_name(n, src)
             if name == "GetResult" and recv.endswith("GetAwaiter()") or (name == "Wait" and TASKISH_RE.search(recv)):

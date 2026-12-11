@@ -5,9 +5,20 @@ import { pool, prisma } from './db';
 import { createCharge } from './gateway';
 import { geocoder } from './geo';
 
-// the app's own charge helper, called without a receiver and without a key
+// the app's own charge helper, called without a receiver and without a key: its declaration is not visible (no key
+// offered) and nothing retries the call, so the key is the helper's business (money_r1_fixture.ts: a helper that
+// offers a key and a caller that leaves it out)
 export async function payPermit(permit: { id: string; feeCents: number }, pm: string) {
-  return createCharge({ amountCents: permit.feeCents, currency: 'EUR', paymentMethodId: pm }); // EXPECT: CHARGE_NO_IDEMPOTENCY
+  return createCharge({ amountCents: permit.feeCents, currency: 'EUR', paymentMethodId: pm });
+}
+
+// the same helper in a retry loop: every attempt is a new charge
+export async function payPermitRetried(permit: { id: string; feeCents: number }, pm: string) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await createCharge({ amountCents: permit.feeCents, currency: 'EUR', paymentMethodId: pm }); // EXPECT: CHARGE_NO_IDEMPOTENCY
+    } catch (e) { if (attempt === 2) throw e; }
+  }
 }
 
 export async function payPermitSafe(permit: { id: string; feeCents: number }, pm: string) {

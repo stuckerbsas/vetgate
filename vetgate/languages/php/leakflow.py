@@ -192,6 +192,13 @@ class SecretFlow(TaintAnalyzer):
 
     def comp(self, n, env) -> dict:
         t = n.type if n is not None else ""
+        if t == "subscript_expression" and len(n.named_children) > 1:
+            key = string_value(n.named_children[1], self.src)
+            if key is not None and not sensitive_key(key):
+                c = super().comp(n, env)
+                if c and set(c) == {""} and all(_whole_body_read(d) for d, _ in c.values()):
+                    return {}  # `$payload['memberId']`: one named, non-secret field picked out of the request body
+                return c
         if t == "function_call_expression":
             low = call_name(n, self.src)[1].lower()
             a = call_args(n)
@@ -261,6 +268,19 @@ class SecretFlow(TaintAnalyzer):
         return {}
 
 
+def _whole_body_read(desc: str) -> bool:
+    """SecretFlow description of a whole request-body read ($request->all(), getContent(), $_POST, ...): it may hold a
+    password somewhere, but a non-secret key picked out of it is that field only. Secret-named variables / properties
+    and secret links are not body reads."""
+    head = desc.split(" -> ", 1)[0].strip()
+    if head.startswith("variable ") or "may embed a secret" in desc:
+        return False
+    if head in {"$_POST", "$_REQUEST", "$_COOKIE"}:
+        return head != "$_COOKIE"
+    m = re.search(r"(?:->|::)\s*(\w+)\s*\(\s*\)\s*$", head)
+    return bool(m) and m.group(1).lower() in BODY_METHODS | {"input", "get", "query"}
+
+
 def _under_debug_guard(n, src) -> bool:
     p = n.parent
     while p is not None and p.type not in FUNCTION_LIKE:
@@ -303,6 +323,17 @@ def _has_exception_source(root, src) -> bool:
     return False
 
 
+def _domain_exception_4xx(n, src) -> bool:
+    """Message of a specific (domain / validation) exception caught by type and answered with an explicit 4xx:
+    meant for the client (errdetail.py)."""
+    from ...errdetail import client_error_4xx, specific_types
+    c = enclosing(n, {"catch_clause"})
+    if c is None or not client_error_4xx(node_text(n, src)):
+        return False
+    ty = c.child_by_field_name("type")
+    return ty is not None and specific_types(node_text(ty, src).split("|"))
+
+
 def _exception_sinks(root, src, out):
     if not (_common.FLOW_EAGER or (_has_exception_var(root, src) and _has_exception_source(root, src))):
         return
@@ -343,6 +374,8 @@ def _exception_sinks(root, src, out):
             if _under_debug_guard(n, src):
                 continue
             deep = [d for d in descs if EXC_DEEP_RE.search(d)]
+            if not deep and _domain_exception_4xx(n, src):
+                break
             out.append(_f("EXCEPTION_DETAILS_IN_RESPONSE", n, "medium" if deep else "low",
                           source=(deep or descs)[0], guard="exception details sent to the client", sink=sink,
                           reason="Messages, file paths, traces and driver errors reveal internals to attackers. Log "

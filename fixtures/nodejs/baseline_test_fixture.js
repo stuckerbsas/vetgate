@@ -1,4 +1,4 @@
-// FIXTURE-RULES: INSECURE_DESERIALIZATION, XXE, REGEX_INJECTION, ENDPOINT_NO_AUTH, TEST_STUB_LEAK, ASYNC_NO_TRY_CATCH
+// FIXTURE-RULES: INSECURE_DESERIALIZATION, XXE, REGEX_INJECTION, ENDPOINT_NO_AUTH, TEST_STUB_LEAK
 const express = require("express");
 const serialize = require("node-serialize");
 const libxml = require("libxmljs");
@@ -16,7 +16,7 @@ app.get("/xml", (req, res) => {
   res.send(doc.toString() + safe.toString());
 });
 
-app.get("/search", async (req, res) => { // EXPECT: ASYNC_NO_TRY_CATCH
+app.get("/search", async (req, res) => {
   const re = new RegExp(req.query.q); // EXPECT: REGEX_INJECTION
   const ok = new RegExp(escapeRegExp(req.query.q)); // SAFE: escaped
   const rows = await db.find(re, ok);

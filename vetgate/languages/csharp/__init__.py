@@ -74,7 +74,7 @@ def _analyze(path: Path, source: bytes, focuses: list[str], options: dict) -> tu
     if "practices" in focuses:
         findings.extend(parity.analyze_practices(root, source, code))
         from ...money import analyze as money_analyze
-        findings.extend(money_analyze(code, NAME, focuses, root, source))
+        findings.extend(money_analyze(code, NAME, focuses, root, source, path))
     if "quality" in focuses:
         from ...core import overlong_file
         findings.extend(cost.analyze_recursion(root, source))
