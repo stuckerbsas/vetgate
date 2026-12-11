@@ -1,0 +1,3 @@
+{"graph_stats": null, "seconds": 2.6, "misses": 2, "extras": 0, "expected": 4, "found": 2}
+x02_using_static dir MISS [('Infrastructure/FileTools.cs', 10, 'PATH_TRAVERSAL')] EXTRA []
+x02_using_static file MISS [('Infrastructure/FileTools.cs', 10, 'PATH_TRAVERSAL')] EXTRA []

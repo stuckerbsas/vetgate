@@ -1,0 +1,41 @@
+{
+ "file": "KryossApi/src/KryossApi.Web/Endpoints/AdcsWriteEndpoints.cs",
+ "runs": 5,
+ "median_off": 22.011290800059214,
+ "median_on": 18.90230220009107,
+ "times": {
+  "on": [
+   17.548535700072534,
+   18.390604000072926,
+   20.06277949991636,
+   22.142098699929193,
+   18.90230220009107
+  ],
+  "off": [
+   22.51674760004971,
+   16.637719899998046,
+   22.011290800059214,
+   25.038200900075026,
+   21.330392300034873
+  ]
+ },
+ "stats": {
+  "off": {
+   "graph": 0,
+   "fallback": 0,
+   "nodb": 0,
+   "agree": 0,
+   "differ": 0
+  },
+  "on": {
+   "graph": 0,
+   "fallback": 1,
+   "nodb": 0,
+   "agree": 0,
+   "differ": 0
+  }
+ },
+ "same_findings": true,
+ "findings_on": [],
+ "findings_off": []
+}

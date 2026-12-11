@@ -1,0 +1,970 @@
+{
+ "rows": [
+  {
+   "case": "s01_constant_arguments_only",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s01_constant_arguments_only",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s02_int_parse_in_caller",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s02_int_parse_in_caller",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s03_validator_third_file_parses",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s03_validator_third_file_parses",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s04_allow_list_lookup_third_file",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s04_allow_list_lookup_third_file",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s05_bool_validator_third_file",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s05_bool_validator_third_file",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s06_throwing_guard_third_file",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s06_throwing_guard_third_file",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s07_control_inside_callee",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s07_control_inside_callee",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s08_cleaned_value_third_file",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s08_cleaned_value_third_file",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s09_enum_in_caller",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s09_enum_in_caller",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s10_local_url_validator_third_file",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s10_local_url_validator_third_file",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s11_config_value_only",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s11_config_value_only",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s12_int_properties_dto",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s12_int_properties_dto",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s13_host_allow_list_third_file",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s13_host_allow_list_third_file",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s14_canonical_resolver_third_file",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s14_canonical_resolver_third_file",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s15_switch_to_constants",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s15_switch_to_constants",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s16_mediator_numeric_request",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s16_mediator_numeric_request",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s17_guard_in_service_before_sink",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s17_guard_in_service_before_sink",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s18_items_bag_constant",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s18_items_bag_constant",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s19_queue_worker_clean_member",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s19_queue_worker_clean_member",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s20_guarded_returned_source",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s20_guarded_returned_source",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s21_review_named_param_safe",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s21_review_named_param_safe",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s22_encoder_third_file",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s22_encoder_third_file",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s23_tool_allow_list_third_file",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s23_tool_allow_list_third_file",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s24_path_guard_extension_third_file",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s24_path_guard_extension_third_file",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s25_guid_parse_third_file",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s25_guid_parse_third_file",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s26_pg_sql_text_wrapper_constant_callers",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s26_pg_sql_text_wrapper_constant_callers",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s27_pg_dto_numeric_members",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "s27_pg_dto_numeric_members",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "v01_ctor_iface_sql",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v01_ctor_iface_sql",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v02_path_service",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v02_path_service",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v03_static_shell_helper",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v03_static_shell_helper",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v04_extension_storage_path",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v04_extension_storage_path",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v05_base_class_method",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v05_base_class_method",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v06_record_dto_ssrf",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v06_record_dto_ssrf",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v07_mediator_handler",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v07_mediator_handler",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v08_accessor_redirect",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v08_accessor_redirect",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v09_repo_fromsqlraw",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v09_repo_fromsqlraw",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v10_cmd_two_impls",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v10_cmd_two_impls",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v11_returned_url_unvalidated",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v11_returned_url_unvalidated",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v12_ssrf_proxy_service",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v12_ssrf_proxy_service",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v13_xss_html_builder",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v13_xss_html_builder",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v14_razor_page_service",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v14_razor_page_service",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v15_minimal_api",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v15_minimal_api",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v16_chain_three_files",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v16_chain_three_files",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v17_body_dto_property",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v17_body_dto_property",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v18_ldap_service",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v18_ldap_service",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v19_request_data_arg",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v19_request_data_arg",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v20_primary_ctor",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v20_primary_ctor",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v21_async_generic_repo",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v21_async_generic_repo",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v22_headers_accessor_path",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v22_headers_accessor_path",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v23_interface_inherits_sink_in_base",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v23_interface_inherits_sink_in_base",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v24_xpath_service",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v24_xpath_service",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v25_static_path_helper_returns",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v25_static_path_helper_returns",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v26_mediator_query_sql",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v26_mediator_query_sql",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v27_items_bag_filter",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v27_items_bag_filter",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v28_queue_worker_member",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v28_queue_worker_member",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v29_webform_input_this_field",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v29_webform_input_this_field",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v30_this_prefixed_field_member",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v30_this_prefixed_field_member",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v31_reassigned_locals",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v31_reassigned_locals",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v32_pg_sql_text_wrapper",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v32_pg_sql_text_wrapper",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v33_pg_items_getter_schema",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "v33_pg_items_getter_schema",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  }
+ ],
+ "graph_stats": null,
+ "seconds": 89.7,
+ "misses": 0,
+ "extras": 0,
+ "expected": 66,
+ "found": 66
+}

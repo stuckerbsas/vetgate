@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -678,6 +679,101 @@ class Provider:
 PROVIDER = Provider()
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# code graph (vetgate/graph): when the project has a fresh `.vetgate/graph.db`, the CLASS a call lands in is taken from
+# the graph's resolver (receiver types from helper returns, `using static`, extension methods, measured on blind sets).
+# The method is still chosen here (arity, body, interface -> implementers). Any doubt -> None: T4's own resolver.
+# ---------------------------------------------------------------------------------------------------------------
+
+GRAPH_SCHEMA = "7"
+GRAPH_STATS = {"graph": 0, "fallback": 0, "nodb": 0, "agree": 0, "differ": 0}
+_GRAPHS: dict[str, object] = {}
+_GLOCK = threading.Lock()
+
+
+def _graph_on() -> bool:
+    return os.environ.get("VETGATE_T4_GRAPH", "1") != "0"
+
+
+class _GraphView:
+    """Read-only window on a graph.db (never written, never migrated: another schema means no graph)."""
+
+    def __init__(self, dbpath: Path):
+        import sqlite3
+        self.root = dbpath.parent.parent
+        self.db = sqlite3.connect(f"file:{dbpath.as_posix()}?mode=ro", uri=True, check_same_thread=False, timeout=0.2)
+        row = self.db.execute("SELECT v FROM meta WHERE k='schema'").fetchone()
+        if not row or row[0] != GRAPH_SCHEMA:
+            self.db.close()
+            raise RuntimeError("graph schema")
+        self._fid: dict[str, int | None] = {}
+
+    def fresh_id(self, path) -> int | None:
+        """files.id of `path` when the graph indexed this exact version of it (mtime + size), else None."""
+        key = str(path)
+        if key not in self._fid:
+            fid = None
+            try:
+                rel = os.path.relpath(key, str(self.root)).replace("\\", "/")
+                row = self.db.execute("SELECT id,mtime_ns,size FROM files WHERE path=?", (rel,)).fetchone()
+                st = os.stat(key)
+                if row and row[1] == st.st_mtime_ns and row[2] == st.st_size:
+                    fid = row[0]
+            except (OSError, ValueError):
+                fid = None
+            self._fid[key] = fid
+        return self._fid[key]
+
+    def call_target(self, fid: int, line: int, name: str):
+        """(absolute file, class name, is extension method) of the one exact (`r`) destination of the call `name` on
+        `line`; None when there is none, it is not a method of a type, or two calls there disagree."""
+        rows = self.db.execute("SELECT r.dst,r.conf FROM refs r JOIN names n ON n.id=r.name_id WHERE r.file_id=? AND r.line=? "
+                               "AND r.kind='call' AND n.name=?", (fid, line, name)).fetchall()
+        if not rows or any(c != "r" or d is None for d, c in rows) or len({d for d, _ in rows}) != 1:
+            return None
+        s = self.db.execute("SELECT s.kind,s.parent,s.sig,f.path FROM symbols s JOIN files f ON f.id=s.file_id WHERE s.id=?",
+                            (rows[0][0],)).fetchone()
+        if not s or s[0] not in ("method", "fn") or s[1] is None:
+            return None
+        p = self.db.execute("SELECT kind,name FROM symbols WHERE id=?", (s[1],)).fetchone()
+        if not p or p[0] not in ("class", "iface", "struct", "record"):
+            return None
+        target = str(self.root / s[3])
+        if self.fresh_id(target) is None:
+            return None
+        return target, p[1], bool(re.search(r"\(\s*this\s", s[2] or ""))
+
+
+def _graph_view_unlocked(path: Path):
+    """_GraphView of the nearest `.vetgate/graph.db` above `path`, or None (none, other schema, unreadable). Caller holds _GLOCK."""
+    d = "@" + str(path.parent)
+    gv = None
+    if len(_GRAPHS) > 200:  # a long-lived process: drop the per-directory cache (open views are kept)
+        for k in [k for k in _GRAPHS if k.startswith("@")]:
+            del _GRAPHS[k]
+    try:
+        from ...graph.store import find_db
+        db = find_db(path.parent)
+        if db is not None:
+            key = str(db)
+            if key in _GRAPHS:
+                gv = _GRAPHS[key]
+            else:
+                try:
+                    gv = _GraphView(db)
+                except Exception:  # noqa: BLE001
+                    gv = None
+                _GRAPHS[key] = gv
+    except Exception:  # noqa: BLE001
+        gv = None
+    _GRAPHS[d] = gv
+    return gv
+
+
+def _same_file(a: str, b: str) -> bool:
+    return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+
+
 _ROOTS: dict[str, str] = {}
 
 
@@ -837,8 +933,60 @@ class XFile:
         name, recv = parts
         if an._local_callees(inv):
             return []
-        idx = self.index
         args = call_arguments(inv)
+        if _graph_on():
+            try:
+                with _GLOCK:  # one shared read-only connection per db
+                    t = self._graph_lookup(inv, name)
+                got = self._graph_targets(t, name, recv, args) if t is not None else None
+            except Exception:  # noqa: BLE001  (locked / broken db: the graph says nothing, T4 decides)
+                got = None
+            if got:
+                GRAPH_STATS["graph"] += 1
+                if os.environ.get("VETGATE_T4_GRAPH_COMPARE") == "1":  # measurement only: does T4's own answer differ?
+                    own = self._own_targets(an, inv, name, recv, args)
+                    same = {id(t[1]) for t in own} == {id(t[1]) for t in got}
+                    GRAPH_STATS["agree" if same else "differ"] += 1
+                return got
+            GRAPH_STATS["fallback"] += 1
+        return self._own_targets(an, inv, name, recv, args)
+
+    def _graph_lookup(self, inv, name: str):
+        """(target file, class, is extension) from the code graph, or None. Caller holds _GLOCK."""
+        gv = _GRAPHS.get("@" + str(self.path.parent))
+        if gv is None and ("@" + str(self.path.parent)) not in _GRAPHS:
+            gv = _graph_view_unlocked(self.path)
+        if gv is None:
+            GRAPH_STATS["nodb"] += 1
+            return None
+        fid = gv.fresh_id(self.path)
+        if fid is None:
+            return None
+        return gv.call_target(fid, inv.start_point[0] + 1, name)
+
+    def _graph_targets(self, t, name: str, recv, args: list) -> list | None:
+        """Targets with the class taken from the code graph; None (T4's own resolver decides) on any doubt."""
+        tpath, cname, ext = t
+        argc = len(args)
+        entries = [e for e in self.index.types.get(cname, []) if _same_file(e.path, tpath)]
+        if not entries:
+            return None
+        if ext:
+            if recv is None:
+                return None
+            fs = self._summary(entries[0].path)
+            res = []
+            for ci in (fs.cs.classes.get(cname, []) if fs is not None else []):  # type: ignore[attr-defined]
+                for mi in ci.methods.get(name, []):
+                    if mi.ext and mi.has_body and _arity_ok(mi, argc + 1):
+                        res.append((fs, fs.fns[mi.key], [(recv, 0)] + [(a, i + 1) for i, a in enumerate(args)]))
+            return res[:MAX_TARGETS] or None
+        found = self._find(entries, name, argc, self._scope_dir(entries[0].path), set(), 0)
+        return [(fs, fsum, [(a, i) for i, a in enumerate(args) if i < len(fsum.mi.params)])  # type: ignore[attr-defined]
+                for fs, fsum in found[:MAX_TARGETS]] or None
+
+    def _own_targets(self, an: TaintAnalyzer, inv, name: str, recv, args: list) -> list:
+        idx = self.index
         argc = len(args)
         rt = node_text(recv, an.src) if recv is not None else ""
         entries, ext_ok = self._entries_of(an, inv, recv, rt)
@@ -1482,6 +1630,13 @@ def reset() -> None:
     _SPENT.clear()
     _STARTED.clear()
     _RELS.clear()
+    with _GLOCK:
+        for gv in set(_GRAPHS.values()):
+            try:
+                gv.db.close()  # type: ignore[union-attr]
+            except Exception:  # noqa: BLE001
+                pass
+        _GRAPHS.clear()
 
 
 def rule_xfile(node, ctx, out) -> None:

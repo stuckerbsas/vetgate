@@ -1,0 +1,86 @@
+{
+ "rows": [
+  {
+   "case": "x01_helper_return_type",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "x01_helper_return_type",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "x02_using_static",
+   "mode": "dir",
+   "miss": [
+    [
+     "Infrastructure/FileTools.cs",
+     10,
+     "PATH_TRAVERSAL"
+    ]
+   ],
+   "extra": [],
+   "expected": 1,
+   "found": 0
+  },
+  {
+   "case": "x02_using_static",
+   "mode": "file",
+   "miss": [
+    [
+     "Infrastructure/FileTools.cs",
+     10,
+     "PATH_TRAVERSAL"
+    ]
+   ],
+   "extra": [],
+   "expected": 1,
+   "found": 0
+  },
+  {
+   "case": "y01_helper_return_type_int",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "y01_helper_return_type_int",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "y02_using_static_const",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "y02_using_static_const",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  }
+ ],
+ "graph_stats": null,
+ "seconds": 2.6,
+ "misses": 2,
+ "extras": 0,
+ "expected": 4,
+ "found": 2
+}
