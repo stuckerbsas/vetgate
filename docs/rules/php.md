@@ -196,7 +196,7 @@ are not.
 
 ## Debug / quality (low)
 
-`DEBUG_CONSOLE_OUTPUT` (`var_dump`, `print_r`/`var_export` without `true`, `dd`, `dump`), `EMPTY_CATCH_BLOCK` (also a body of only `return;`), `DEBUG_ERROR_DETAILS_ENABLED` (Laravel `config/app.php` `'debug' => true` as a literal, `ini_set('display_errors', '1')` outside any condition), `ERROR_SUPPRESSED_CALL` (`@mail(...)`, `@file_put_contents(...)`, `@curl_exec(...)` as a bare statement: failure hidden and result discarded; cleanup calls such as `@unlink` are quiet),
+`DEBUG_CONSOLE_OUTPUT` (`var_dump`, `print_r`/`var_export` without `true`, `dd`, `dump`), `EMPTY_CATCH_BLOCK` (also a body of only `return;`, unless the try only parses / decodes), `DEBUG_ERROR_DETAILS_ENABLED` (Laravel `config/app.php` `'debug' => true` as a literal, `ini_set('display_errors', '1')` outside any condition), `ERROR_SUPPRESSED_CALL` (`@mail(...)`, `@file_put_contents(...)`, `@curl_exec(...)` as a bare statement: failure hidden and result discarded; cleanup calls such as `@unlink` are quiet),
 `SECURITY_BYPASS_TODO` (TODO/FIXME/HACK/XXX comments about auth, validation, csrf, tls, tokens...), `TEST_STUB_LEAK`
 (credential-named variables, array keys, properties or constants set to placeholders like `changeme`, `dummy`, `test`),
 `SELF_RECURSION`, `OVERLONG_METHOD` (`overlong_method_lines`, 80 lines; line count only), `OVERLONG_FILE`

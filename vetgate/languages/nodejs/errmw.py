@@ -22,6 +22,7 @@ REQ_PARAM = {"req", "request"}
 RES_PARAM = {"res", "response"}
 # a named error handler (not a helper such as handleError(err, req, res) called from catch blocks)
 HANDLER_NAME_RE = re.compile(r"(?i)(?:err|error|exception)\w*(?:handler|middleware|mw)$")
+TEST_PATH_RE = re.compile(r"(?i)(?:^|/)(?:tests?|__tests__|specs?|e2e|cypress)/|\.(?:test|spec|e2e)\.[cm]?[jt]sx?$")
 ROUTE_VERBS = {"get", "post", "put", "patch", "delete", "all", "options", "head", "route"}
 
 _file_cache: dict[str, tuple] = {}
@@ -174,8 +175,10 @@ def analyze(root, src: bytes, path: Path | None = None) -> list[dict]:
     used_by_use: set[int] = set()
     # mount order per (enclosing function, receiver): (kind, node)
     order: dict[tuple, list] = {}
+    # test callbacks ignore err on purpose (they assert on the result)
+    in_test = path is not None and bool(TEST_PATH_RE.search(path.as_posix()))
     for n in iter_nodes(root):
-        if n.type in {"arrow_function", "function_expression", "function"}:
+        if n.type in {"arrow_function", "function_expression", "function"} and not in_test:
             f = error_callback_ignored(n, src)
             if f is not None:
                 out.append(f)

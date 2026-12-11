@@ -91,3 +91,15 @@ def test_debug_key_outside_laravel_config_is_quiet(tmp_path):
     f = tmp_path / "settings.php"
     f.write_text("<?php\nreturn ['debug' => true];\n")
     assert not {r for r, _ in _php(f)} & {"DEBUG_ERROR_DETAILS_ENABLED"}
+
+
+def test_error_callback_ignored_quiet_in_tests(tmp_path):
+    src = "fs.readFile(p, (err, data) => {\n  use(data);\n});\n"
+    app = tmp_path / "app.js"
+    app.write_text(src)
+    assert ("ERROR_CALLBACK_IGNORED", 1) in _node(app)
+    t = tmp_path / "test"
+    t.mkdir()
+    spec = t / "app.test.js"
+    spec.write_text(src)
+    assert not {r for r, _ in _node(spec)} & {"ERROR_CALLBACK_IGNORED"}

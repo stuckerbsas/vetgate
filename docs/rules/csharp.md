@@ -62,7 +62,7 @@ SQL_INJ severity: `high` only when the SQL text can carry outside input: HTTP re
 | Rule | Flags |
 |---|---|
 | `ASYNC_NO_TRY_CATCH` | async entry points without a local try/catch or explicit throw: controller actions (`[Http*]`, or public non-static methods of a class named / derived from `*Controller` or marked `[ApiController]`, not `[NonAction]` / overrides), Azure Functions (`[Function]`), minimal-API handlers (`app.Map*` block lambdas and method groups), `override ExecuteAsync` (hosted services) and event handlers (`(object sender, *EventArgs e)`, `x.Event += async (s, e) => { }`). Ordinary async methods are not reported: their caller can handle the exception. Actions and minimal-API handlers are not reported when the project has a global exception handler (`UseExceptionHandler`, `IExceptionHandler`, ProblemDetails, exception filters, `*Exception*` middleware; full scans only), or when the scanned tree holds no host to register one in (no `WebApplication.CreateBuilder` / `CreateDefaultBuilder` / `UseStartup` / `Configure(IApplicationBuilder)`: a class library or a slice of an app) |
-| `EMPTY_CATCH_BLOCK` | `catch { }` with no statement and no explaining comment, or only `return;` (cancellation catches excepted) |
+| `EMPTY_CATCH_BLOCK` | `catch { }` with no statement and no explaining comment, or only `return;` (cancellation catches and parse-only try blocks excepted) |
 | `OVERLONG_METHOD` | body over `overlong_method_lines` (80) lines; line count only |
 | `OVERLONG_FILE` | file over `overlong_file_lines` (500) lines |
 | `SELF_RECURSION` | a method that calls itself |

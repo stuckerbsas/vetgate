@@ -6,7 +6,8 @@ clean errores case, any level).
 
 Data: s240 practice set (48 errores cases). Split to limit over-fitting:
 TUNE = numeric id suffix odd (code read), CHECK = even (code and case.json reasons never read, only the scorer
-numbers).
+numbers and per-case result rows: status, rule@line). CHECK was measured twice, with two symmetry rules
+added in between.
 
 ## Baseline (856ce04)
 
@@ -49,14 +50,20 @@ not from TUNE code. TUNE 13/13 is tuned and proves nothing. Measured CHECK twice
 symmetry rules) and stopped. The remaining CHECK FA (one low EXCEPTION_DETAILS_IN_RESPONSE) was not looked at.
 s240 all areas: det 52 -> 59 of 120, FA 17 -> 16 of 120, FA medium+ 1 -> 0.
 
-Other sets (errores-rule findings, same flags as the scorer):
+Other sets (errores-rule findings; ag sets with the scorer's flags, real repos with --focus all --min-severity low):
 - ag-areas cs/js/php + ag-practice + ag-exam: 138 clean cases FA 0 -> 0; 120 problem cases, errores finding at
   +-3 of the location 14 -> 15 (no case lost).
 - Kryoss API 255 -> 255, Kryoss Portal 0 -> 0 (read-only scan).
 - wt-bench-apps: NodeGoat 2 -> 4 (+2 ERROR_CALLBACK_IGNORED, both real: `(err, users) => callback(null, users)`
   drops a DB error, and a DB error is treated as "not admin"); WebGoat.NET 8, dvcsharp-api 0, dvws-node 35,
   juice-shop 17, vulnerable-node 11 unchanged. Two `catch { return; }` around JSON.parse / eval seen on the first pass
-  are quiet after the parse-only-try exemption.
+  are quiet after the parse-only-try exemption. With --include-tests (as r1): NodeGoat 11 -> 13 (the same two; two
+  more in test/ files are quiet after gating ERROR_CALLBACK_IGNORED off test paths), juice-shop 139 -> 139, others
+  unchanged.
+- Not re-run on its own: the r1 error-details benchmark (15/16, 0/12). Stand-ins: no ag-set detection lost, no
+  bench-app finding removed.
+- No observed hit anywhere (unvalidated): CLIENT_RELEASE_SKIPPED_ON_ERROR, the C# / PHP `return;` mirrors, the
+  ini_set branch of DEBUG_ERROR_DETAILS_ENABLED.
 
 ## Doubts
 
@@ -72,7 +79,7 @@ Other sets (errores-rule findings, same flags as the scorer):
 
 ## Tests
 
-Full suite `python -m pytest -q -p no:cacheprovider`: 1301 passed, 1038 subtests passed. `run_fixtures.py`: all green.
+Full suite `python -m pytest -q -p no:cacheprovider`: 1302 passed, 1038 subtests passed. `run_fixtures.py`: all green.
 New: tests/test_r2_err.py (cross-file FLOATING_PROMISE, exported / imported error middleware, Laravel debug flag,
 non-JS import does not crash), fixtures nodejs/error_middleware_fixture.js, error_details_guarded_fixture.js,
 error_callback_fixture.js, csharp/exception_handler_order_fixture.cs, php/debug_error_details_fixture.php.
