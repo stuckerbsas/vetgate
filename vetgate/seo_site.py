@@ -25,7 +25,7 @@ NONSITE_RE = re.compile(r"(?:^|/)(?:docs?|documentation|examples?|samples?|demos
                         r"runbooks?|playbooks?|internal-docs|notes|kb|test|tests|spec|e2e|__tests__|"
                         r"fixtures?|benchmarks?|\.github)(?:/|$)|"
                         r"(?:^|/)[^/]*(?:mockup|wireframe|prototype|-demo|_demo|demo\.|report\.|-report|_report)[^/]*$")
-# private pages: no description / OpenGraph / canonical needed, noindex on purpose (lang + viewport still matter)
+# private pages: no description / OpenGraph / canonical needed, noindex on purpose, no viewport check (lang still matters)
 PRIVATE_RE = re.compile(r"(?:^|[/_.-])(?:admin\w*|dashboard\w*|backoffice|back-office|portal|accounts?|login|logout|"
                         r"signin|sign-in|signup|sign-up|register|auth|identity|passwords?|reset|forgot\w*|profile|"
                         r"settings|internal|private[\w-]*|staging|manage|manager|panel|cms|members?|my-?account|"
@@ -626,10 +626,10 @@ class Site:
             if name:
                 metas.setdefault(name, (mm.start(), attr(a, "content")))
         managed = spa is not None and spa["managed"]
+        if not public:
+            return  # private / intent pages: only lang is judged (owner decision, round 3)
         if metas.get("viewport") is None and not head.unknown and not managed:
             issues.setdefault(("SEO_NO_VIEWPORT", doc.rel, head_line, "missing"), []).append(child)
-        if not public:
-            return
         tm = TITLE_RE.search(text)
         if tm is None:
             if not head.unknown and not re.search(r"(?i)<title\b", text) and not managed:
@@ -680,7 +680,7 @@ class Site:
     def _report(self, doc, issues, relevant, add):
         for (rule, rel, line, kind), affected in issues.items():
             src = self.by_rel.get(rel.lower(), doc)
-            pool = relevant["site"] if rule in {"SEO_NO_VIEWPORT"} else relevant["public"]
+            pool = relevant["public"]
             if rule == "SEO_NO_OPENGRAPH":  # only the pages meant to be shared count
                 pool = [c for c in pool if c is None or self.og_intent or SHAREABLE_RE.search(c.lrel) or
                         re.search(r"(?i)og:type", c.text)]

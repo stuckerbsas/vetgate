@@ -6,7 +6,7 @@ _ViewStart, @extends, head partials and the sections / stacks / pushes a view fi
 (vetgate/seo_site.py). A tag that comes from a shared layout or a child section is not missing.
 - SEO_NO_TITLE (missing, empty or placeholder), SEO_TITLE_LENGTH (> 70 chars), SEO_NO_META_DESCRIPTION (missing or
   empty), SEO_DESCRIPTION_LENGTH (> 200 chars), SEO_NO_OPENGRAPH (no og:* / twitter:* at all): public pages only
-- SEO_NO_VIEWPORT, SEO_NO_LANG (on the <html> line): every site page, private ones too
+- SEO_NO_VIEWPORT: public pages only; SEO_NO_LANG (on the <html> line): every site page, private ones too
 - SEO_NOINDEX: an unconditional noindex meta that reaches a public page (admin / login / thank-you / search / error /
   staging pages and env conditionals are fine), or an X-Robots-Tag noindex header set in code outside a conditional
 - SEO_CANONICAL_LOCAL: canonical / og:url on localhost, a private IP, *.local / *.test, a dev / staging host; also a

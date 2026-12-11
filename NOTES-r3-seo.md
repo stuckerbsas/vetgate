@@ -149,3 +149,16 @@ Bad cases that now rely on the new gates: k2_razor_layout_no_description (views 
 OG cases (blog / article paths, or OG on another page).
 wt-bench-apps `--focus seo`: 41 -> 12 (juice-shop component images sized by component CSS, error / layout
 description-only pages without description intent).
+
+## Round 3 (owner decision: viewport / favicon on public pages only)
+- SEO_NO_VIEWPORT is now judged only on public pages. It uses the same public/private/intent classification as
+  description, OG and images. The report pool is the public pages. SEO_NO_LANG stays on every site page.
+- SEO_NO_FAVICON already anchors on `site.public_docs` and needs the curated gate, so it is public-only. No change.
+- B1 (missing description on a lone public page with a title): tried "a real title opens the description check".
+  It brought back 12/76 clean false alarms on own fixtures, all round-2 traps of clean public pages without a
+  description. **Not adopted.** General reason: a title is required metadata, a description is optional. Having one
+  does not show the author meant to write the other. The description-intent gate stays.
+- Fixtures: k10b_admin_no_viewport became c3r_admin_no_viewport (clean). New: c3r_blade_login_no_viewport,
+  c3r_razor_authorize_no_viewport, c3r_html_staff_tool_no_viewport (clean), k3r_blade_public_layout_no_viewport (bad).
+  fixtures/html/admin_seo_fixture.html no longer expects SEO_NO_VIEWPORT.
+- Own fixtures: bad 68/68, clean 76/76.

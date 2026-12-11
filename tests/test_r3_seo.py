@@ -150,6 +150,17 @@ class RenderModel(unittest.TestCase):
                       "resources/views/admin/users.blade.php": child.format("admin")})
         self.assertNotIn("SEO_NOINDEX", [r for _, _, r in admin])
 
+    def test_viewport_on_public_pages_only_lang_everywhere(self):
+        bare = LAYOUT.replace('    <meta name="viewport" content="width=device-width, initial-scale=1">\n', "")
+        child = "@extends('layouts.{}')\n@section('title', 'Barro')\n"
+        public = site({"resources/views/layouts/app.blade.php": bare,
+                       "resources/views/home.blade.php": child.format("app")})
+        self.assertIn(("resources/views/layouts/app.blade.php", 3, "SEO_NO_VIEWPORT"), public)
+        no_lang = bare.replace('<html lang="en">', "<html>")
+        admin = site({"resources/views/layouts/admin.blade.php": no_lang,
+                      "resources/views/admin/users.blade.php": child.format("admin")})
+        self.assertEqual([r for _, _, r in admin], ["SEO_NO_LANG"])
+
     def test_noindex_inside_an_env_conditional_is_fine(self):
         layout = LAYOUT.replace("<title>", "@env('staging')\n<meta name=\"robots\" content=\"noindex\">\n@endenv\n"
                                            "    <title>")
