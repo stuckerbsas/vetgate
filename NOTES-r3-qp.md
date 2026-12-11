@@ -135,3 +135,35 @@ test_performance rerun = 35 passed; run_fixtures.py all green.
 - Kind 4: REQUEST_BODY_UNVALIDATED (quality) fires on some lines MASS_ASSIGNMENT_ROLE (security) already reports. The
   concern differs (validation vs role escalation), but it is a twin on the same line. Kept; flag if unwanted.
 - Kinds 7/8 and C# `.Result`: honest names contain error words, so they cannot count for calidad / performance.
+
+## Round 4 (trap notes + Kryoss noise)
+
+Traps (wt-r3-specs/calidad-perf-traps-r4.md), each with a problem case and a clean twin in tests/test_r3_qp.py:
+- Miss 2: C# controller without [ApiController] / global validation (new fact `cs_validation_global`), POST action
+  maps a complex body parameter field by field and persists it with no ModelState / manual check ->
+  REQUEST_BODY_UNVALIDATED on the first persist call (and the last one when > 3 lines apart).
+- Miss 4: Node `repo.updateById(id, req.body)`: store-verb-prefixed method on a repository / model / store receiver.
+- Miss 5: load then filter: the only later uses of the materialised list are Where / Take / Skip / First* (C#),
+  filter / slice (Node), where / filter / take / first (Laravel collection) -> UNBOUNDED_QUERY. Whole-set
+  processing (loop total, sum) and small reference tables (currencies, statuses, settings ...) stay quiet.
+- Miss 6: Laravel lazy relation read inside map / each / transform / filter ... callbacks counts as a loop.
+- Latent: Node in-memory record store is not a cache: memoisation needs a miss check then a set in the same
+  function; a set that stores an update of the record just read is a store; repository / store / model / data files
+  are stores.
+- Misses 1 and 3 (sync-over-async, floating promise): detection-correct, excluded by the scorer's name words. Not
+  renamed, no twin rule (orchestrator decision).
+- ASYNC_NO_TRY_CATCH noise on clean C# cases: error-area rule, not on this branch, left alone.
+
+Kryoss noise fixes (general reasons):
+- UNBOUNDED_CACHE (C#): long-lived fields only (static, singleton-looking, or a cache field of a cache class); cache
+  shape = miss check (TryGetValue / ContainsKey, or GetOrAdd on a cache-named field) and a store in the same method;
+  quiet on per-key throttles / locks / rate windows, last-seen timestamps or counters, TTL-checked entries, tests.
+- LINEAR_LOOKUP_IN_LOOP (C#): `var` initialisers typed by the outermost construction (`(..ToListAsync()).ToHashSet()`,
+  `new HashSet<>(.. new List<>())` are sets); declarations resolved in the enclosing method (a same-named local of
+  another method is not the haystack); loops over a fixed set (literal / static readonly / const / Enum.GetValues) are
+  O(k*n); predicate dedupe against the list being built in the same loop is skipped.
+- CANCELLATION_NOT_FORWARDED: quiet when the method manages the token (CreateLinkedTokenSource / CancelAfter), and for
+  writes (SaveChanges / ExecuteSql* / ExecuteUpdate / ExecuteDelete) when the token is forwarded elsewhere.
+- FIRE_AND_FORGET_TASK: `_ =` discards of logging / audit / telemetry calls and discards inside a catch are deliberate.
+- CLIENT_PER_REQUEST: a disposed (`using`) SmtpClient per message is the intended use.
+- SHARED_MUTABLE_STATE / SEQUENTIAL_AWAITS: skipped in test classes ([Fact] / [Test] / [TestMethod] ...).

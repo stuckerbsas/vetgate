@@ -260,6 +260,13 @@ def _unbounded(root, src, path_txt, console):
         cls = _cls(n)
         if m is None or console or not _is_http_class(cls, src, path_txt):
             continue
+        if _php_filtered(n, m, src):
+            out.append(_f("UNBOUNDED_QUERY", n, "php-performance", f"{node_text(n, src)[:60]} then filtered in memory",
+                          "the whole table is loaded; where / filter / take run on the collection afterwards",
+                          "database, memory and response time",
+                          "Every row is read only to keep a few. Put the where / limit on the query builder, before "
+                          "->get()."))
+            continue
         if not _to_response(n, m, src):
             continue
         out.append(_f("UNBOUNDED_QUERY", n, "php-performance", f"{node_text(n, src)[:60]} in a controller",
@@ -270,6 +277,22 @@ def _unbounded(root, src, path_txt, console):
 
 
 RESPONSE_WRAP_RE = re.compile(r"(?:response\(\)\s*->\s*json|Response::json|->toJson|::collection|->json)\s*\(")
+
+
+PHP_FILTERS = {"where", "whereIn", "filter", "take", "first", "firstWhere", "slice", "reject", "whereNotIn",
+               "whereBetween"}
+
+
+def _php_filtered(n, m, src) -> bool:
+    """$all = Model::all(); ... $all->where(...)->take(10): every later use is a filter the query could have done."""
+    a = enclosing(n, {"assignment_expression"})
+    if a is None or a.child_by_field_name("left") is None:
+        return False
+    var = node_text(a.child_by_field_name("left"), src)
+    rest = node_text(m, src).replace(node_text(a, src), "", 1)
+    uses = re.findall(rf"{re.escape(var)}\b(?:\s*->\s*(\w+))?", rest)
+    return bool(uses) and all(u in PHP_FILTERS | {"sortBy", "sortByDesc"} for u in uses) and \
+        any(u in PHP_FILTERS for u in uses)
 
 
 def _to_response(n, m, src) -> bool:
@@ -292,19 +315,44 @@ def _to_response(n, m, src) -> bool:
     return bool(re.search(rf"return\s+{var}\s*;|(?:response\(\)\s*->\s*json|Response::json|::collection)\s*\(\s*{var}\b", mtxt))
 
 
+COLLECTION_CALLBACKS = {"map", "each", "transform", "filter", "flatMap", "reject", "mapWithKeys", "sortBy",
+                        "sortByDesc", "groupBy", "keyBy", "sum", "every", "contains"}
+
+
+def _iterations(root, src):
+    """(node, collection text, item variable, body) for foreach loops and collection callbacks
+    ($posts->map(fn ($p) => ...), ->each(function ($p) {...})): a callback over a query result is the same loop."""
+    for n in iter_nodes(root):
+        if n.type == "foreach_statement":
+            body = n.child_by_field_name("body")
+            parts = [c for c in n.named_children if body is None or c.id != body.id]
+            if len(parts) < 2 or body is None:
+                continue
+            item = node_text(parts[-1], src)
+            if parts[-1].type == "pair":
+                item = node_text(parts[-1].named_children[-1], src)
+            yield n, node_text(parts[0], src), item, body
+        elif n.type in {"anonymous_function", "arrow_function"}:
+            call = n.parent.parent.parent if n.parent is not None and n.parent.parent is not None else None
+            if n.parent.type != "argument" or call is None or call.type not in {"member_call_expression",
+                                                                                 "nullsafe_member_call_expression"}:
+                continue
+            nm = call.child_by_field_name("name")
+            obj = call.child_by_field_name("object")
+            if nm is None or obj is None or node_text(nm, src) not in COLLECTION_CALLBACKS:
+                continue
+            params = n.child_by_field_name("parameters")
+            first = next((c for c in params.named_children if c.type == "simple_parameter"), None) if params is not None else None
+            body = n.child_by_field_name("body")
+            if first is None or body is None or first.child_by_field_name("name") is None:
+                continue
+            yield n, node_text(obj, src), node_text(first.child_by_field_name("name"), src), body
+
+
 def _lazy_relations(root, src):
     """foreach ($posts as $post) { ... $post->author->name ... } over a query result loaded without with()."""
     out = []
-    for loop in iter_nodes(root):
-        if loop.type != "foreach_statement":
-            continue
-        body = loop.child_by_field_name("body")
-        parts = [c for c in loop.named_children if body is None or c.id != body.id]
-        if len(parts) < 2 or body is None:
-            continue
-        coll, item = node_text(parts[0], src), node_text(parts[-1], src)
-        if parts[-1].type == "pair":
-            item = node_text(parts[-1].named_children[-1], src)
+    for loop, coll, item, body in _iterations(root, src):
         m = enclosing(loop, FUNCTION_LIKE)
         if m is None:
             continue

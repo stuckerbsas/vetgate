@@ -608,6 +608,319 @@ app.listen(3000);""", "STATIC_ASSETS_NO_CACHE"),
     <img src="{{ $photo->url }}" alt="{{ $photo->caption }}"> {{-- @BAD --}}
     <img src="{{ $photo->thumb }}" alt="" loading="lazy">
 @endforeach""", "IMG_NOT_LAZY"),
+    # ---- r4 traps: lazy relation inside a collection callback (PHP)
+    ("php", "app/Http/Controllers/FeedController.php", """<?php
+namespace App\\Http\\Controllers;
+use App\\Models\\Post;
+class FeedController extends Controller
+{
+    public function index()
+    {
+        $posts = Post::latest()->take(20)->get();
+        return $posts->map(fn ($p) => $p->author->name); // @BAD
+    }
+}""", "QUERY_IN_LOOP"),
+    ("php", "app/Http/Controllers/FeedController.php", """<?php
+namespace App\\Http\\Controllers;
+use App\\Models\\Post;
+class FeedController extends Controller
+{
+    public function index()
+    {
+        $posts = Post::latest()->take(20)->get();
+        $posts->load('author');
+        return $posts->map(fn ($p) => ['title' => $p->title, 'author' => $p->author->name]);
+    }
+    public function ids()
+    {
+        $posts = Post::latest()->take(20)->get();
+        return $posts->map(function ($p) { return ['title' => $p->title, 'author' => $p->author_id]; });
+    }
+}""", None),
+    # ---- r4 traps: whole table loaded, then filtered / taken in memory
+    ("csharp", "Controllers/ProductsController.cs", """
+[ApiController]
+[Route("api/products")]
+public class ProductsController : ControllerBase
+{
+    private readonly AppDbContext _db;
+    public ProductsController(AppDbContext db) { _db = db; }
+    [HttpGet("cheap")]
+    public async Task<IActionResult> Cheap(decimal max)
+    {
+        var all = await _db.Products.ToListAsync(); // @BAD
+        var result = all.Where(p => p.Price < max).Take(20).ToList();
+        return Ok(result);
+    }
+}""", "UNBOUNDED_QUERY"),
+    ("csharp", "Controllers/ProductsController.cs", """
+[ApiController]
+[Route("api/products")]
+public class ProductsController : ControllerBase
+{
+    private readonly AppDbContext _db;
+    public ProductsController(AppDbContext db) { _db = db; }
+    [HttpGet("cheap")]
+    public async Task<IActionResult> Cheap(decimal max)
+    {
+        var result = await _db.Products.Where(p => p.Price < max).Take(20).ToListAsync();
+        return Ok(result);
+    }
+    [HttpGet("value")]
+    public async Task<IActionResult> Value()
+    {
+        var all = await _db.Products.ToListAsync();
+        decimal total = 0;
+        foreach (var p in all) total += p.Price * p.Stock;
+        return Ok(total);
+    }
+    [HttpGet("currency")]
+    public async Task<IActionResult> Currency(string code)
+    {
+        var all = await _db.Currencies.ToListAsync();
+        return Ok(all.FirstOrDefault(c => c.Code == code));
+    }
+}""", None),
+    ("nodejs", "routes/products.js", """
+const router = require('express').Router();
+router.get('/cheap', async (req, res) => {
+  const all = await Product.find({}); // @BAD
+  res.json(all.filter(p => p.price < Number(req.query.max)).slice(0, 20));
+});
+module.exports = router;""", "UNBOUNDED_QUERY"),
+    ("nodejs", "routes/products.js", """
+const router = require('express').Router();
+router.get('/cheap', async (req, res) => {
+  const items = await Product.find({ price: { $lt: Number(req.query.max) } }).limit(20);
+  res.json(items);
+});
+router.get('/total', async (req, res) => {
+  const all = await Product.find({});
+  let t = 0;
+  for (const p of all) t += p.price;
+  res.json({ t });
+});
+module.exports = router;""", None),
+    ("php", "app/Http/Controllers/ProductController.php", """<?php
+namespace App\\Http\\Controllers;
+use App\\Models\\Product;
+class ProductController extends Controller
+{
+    public function cheap()
+    {
+        $all = Product::all(); // @BAD
+        return $all->where('price', '<', 10)->take(20)->values();
+    }
+}""", "UNBOUNDED_QUERY"),
+    ("php", "app/Http/Controllers/ProductController.php", """<?php
+namespace App\\Http\\Controllers;
+use App\\Models\\Product;
+class ProductController extends Controller
+{
+    public function cheap()
+    {
+        return response()->json(Product::where('price', '<', 10)->take(20)->get());
+    }
+    public function total()
+    {
+        $all = Product::all();
+        return ['total' => $all->sum('price')];
+    }
+}""", None),
+    # ---- r4 traps: DTO mapped field by field and stored, controller without automatic validation
+    ("csharp", "Controllers/OrdersController.cs", """
+[Route("api/orders")]
+public class OrdersController : ControllerBase
+{
+    private readonly AppDbContext _db;
+    public OrdersController(AppDbContext db) { _db = db; }
+    [HttpPost]
+    public async Task<IActionResult> Create([FromBody] CreateOrderDto dto)
+    {
+        var order = new Order { Customer = dto.Customer, Email = dto.Email };
+        _db.Orders.Add(order); // @BAD
+        await _db.SaveChangesAsync();
+        return Ok(order.Id);
+    }
+}""", "REQUEST_BODY_UNVALIDATED"),
+    ("csharp", "Controllers/OrdersController.cs", """
+[Route("api/orders")]
+public class OrdersController : ControllerBase
+{
+    private readonly AppDbContext _db;
+    public OrdersController(AppDbContext db) { _db = db; }
+    [HttpPost]
+    public async Task<IActionResult> Create([FromBody] CreateOrderDto dto)
+    {
+        if (!ModelState.IsValid) return ValidationProblem(ModelState);
+        var order = new Order { Customer = dto.Customer, Email = dto.Email };
+        _db.Orders.Add(order);
+        await _db.SaveChangesAsync();
+        return Ok(order.Id);
+    }
+}""", None),
+    # ---- r4 traps: whole body to a verb-prefixed repository method
+    ("nodejs", "routes/items.js", """
+const router = require('express').Router();
+const itemRepository = require('../repositories/itemRepository');
+router.put('/:id', async (req, res) => {
+  const updated = await itemRepository.updateById(req.params.id, req.body); // @BAD
+  res.json(updated);
+});
+module.exports = router;""", "REQUEST_BODY_UNVALIDATED"),
+    ("nodejs", "routes/items.js", """
+const router = require('express').Router();
+const itemRepository = require('../repositories/itemRepository');
+router.put('/:id', async (req, res) => {
+  const { name, price } = req.body;
+  const updated = await itemRepository.updateById(req.params.id, { name, price });
+  res.json(updated);
+});
+module.exports = router;""", None),
+    # ---- r4 latent trap: an in-memory record store is not a cache
+    ("nodejs", "repositories/itemRepository.js", """
+const items = new Map([[1, { id: 1, name: 'a' }], [2, { id: 2, name: 'b' }]]);
+async function findById(id) { return items.get(id); }
+async function updateById(id, data) {
+  const existing = items.get(id);
+  if (!existing) return null;
+  const updated = { ...existing, ...data };
+  items.set(id, updated);
+  return updated;
+}
+module.exports = { findById, updateById };""", None),
+    ("nodejs", "lib/users.js", """
+const users = new Map([[1, { id: 1 }]]);
+function rename(id, name) {
+  const u = users.get(id);
+  if (!u) throw new Error('not found');
+  users.set(id, { ...u, name });
+}
+module.exports = { rename };""", None),
+    ("nodejs", "services/rates.js", """
+const rates = new Map();
+async function rateFor(code) {
+  if (rates.has(code)) return rates.get(code);
+  const r = await fetch('https://rates.example/' + code).then((x) => x.json());
+  rates.set(code, r); // @BAD
+  return r;
+}
+module.exports = { rateFor };""", "UNBOUNDED_CACHE"),
+    # ---- r4 noise (real code): clean shapes the new rules must leave alone
+    ("csharp", "Endpoints/TaskResultEndpoints.cs", """
+public static class TaskResultEndpoints
+{
+    private static readonly ConcurrentDictionary<Guid, MismatchThrottle> _mismatchThrottles = new();
+    private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> _locks = new();
+    private static readonly ConcurrentDictionary<Guid, DateTime> _warnedAt = new();
+    private static readonly ConcurrentDictionary<string, (bool Ok, DateTime CheckedAt)> PrefixCache = new();
+    static void Warn(Guid machineId, ILogger log)
+    {
+        var throttle = _mismatchThrottles.GetOrAdd(machineId, _ => new MismatchThrottle());
+        var sem = _locks.GetOrAdd(machineId, _ => new SemaphoreSlim(1, 1));
+        if (_warnedAt.TryGetValue(machineId, out var last) && DateTime.UtcNow - last < TimeSpan.FromHours(1)) return;
+        _warnedAt[machineId] = DateTime.UtcNow;
+    }
+    static bool Unique(string p, DateTime now)
+    {
+        if (PrefixCache.TryGetValue(p, out var e) && now - e.CheckedAt < PrefixCacheTtl) return e.Ok;
+        var ok = Count(p) == 1;
+        PrefixCache[p] = (ok, now);
+        return ok;
+    }
+}""", None),
+    ("csharp", "Services/ReportBuilder.cs", """
+public class ReportBuilder
+{
+    private readonly Dictionary<string, Report> _cache = new();
+    public Report Get(string key)
+    {
+        if (_cache.TryGetValue(key, out var r)) return r;
+        r = Build(key);
+        _cache[key] = r;
+        return r;
+    }
+}""", None),
+    ("csharp", "Endpoints/MachinesEndpoints.cs", """
+public static class MachinesEndpoints
+{
+    private static readonly string[] SeverityRank = { "critical", "high", "medium", "low" };
+    static async Task<IResult> List(AppDbContext db, Guid orgId, CancellationToken ct)
+    {
+        var failing = (await db.Results.Where(r => r.OrgId == orgId).Select(r => r.RunId).ToListAsync(ct)).ToHashSet();
+        var acked = new HashSet<string>(Load() ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+        var machines = await db.Machines.Where(m => m.OrgId == orgId).ToListAsync(ct);
+        var threats = await db.Threats.Where(t => t.OrgId == orgId).ToListAsync(ct);
+        var bad = machines.Where(m => failing.Contains(m.RunId) && !acked.Contains(m.Name)).ToList();
+        var worst = SeverityRank.FirstOrDefault(s => threats.Any(t => t.Severity == s));
+        var seen = new List<string>();
+        foreach (var m in machines)
+        {
+            if (seen.Any(x => x == m.Name)) continue;
+            seen.Add(m.Name);
+        }
+        return Results.Ok(new { bad, worst, seen });
+    }
+    static void Other()
+    {
+        var failing = new List<long>();
+    }
+}""", None),
+    ("csharp", "Services/StageRunner.cs", """
+public class StageRunner
+{
+    public async Task RunAsync(Guid scanId, CancellationToken ct)
+    {
+        using var stageCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        stageCts.CancelAfter(TimeSpan.FromMinutes(5));
+        var rows = await _db.Stages.Where(s => s.ScanId == scanId).ToListAsync();
+        await _pipeline.RunAsync(rows, stageCts.Token);
+        await _db.SaveChangesAsync();
+    }
+    public async Task<IResult> DeleteAsync(Guid id, CancellationToken ct)
+    {
+        var row = await _db.Settings.FirstOrDefaultAsync(s => s.Id == id, ct);
+        if (row is null) return Results.NotFound();
+        row.DeletedAt = DateTime.UtcNow;
+        await _db.SaveChangesAsync();
+        return Results.NoContent();
+    }
+}""", None),
+    ("csharp", "Services/Notifier.cs", """
+public class Notifier
+{
+    public async Task NotifyAsync(string to, string body)
+    {
+        try
+        {
+            using var smtp = new SmtpClient(_host, _port);
+            await smtp.SendMailAsync(new MailMessage("noreply@example.com", to, "Alert", body));
+        }
+        catch (Exception ex)
+        {
+            _ = _actlog.LogAsync("WARN", "notify", "send.failed", ex.Message);
+        }
+    }
+}""", None),
+    ("csharp", "tests/Api.Tests/SourceGuardTests.cs", """
+public class SourceGuardTests
+{
+    private static readonly Dictionary<string, string> _sourceCache = new();
+    private static string Source(string file)
+    {
+        if (_sourceCache.TryGetValue(file, out var s)) return s;
+        s = File.ReadAllText(file);
+        _sourceCache[file] = s;
+        return s;
+    }
+    [Fact]
+    public async Task Roundtrip()
+    {
+        var a = await _client.GetStringAsync("/v2/a");
+        var b = await _client.GetStringAsync("/v2/b");
+        Assert.NotEqual(a, b);
+    }
+}""", None),
 ]
 
 

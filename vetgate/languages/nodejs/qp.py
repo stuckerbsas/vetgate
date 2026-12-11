@@ -33,6 +33,9 @@ RES_NAMES = {"res", "response", "reply"}
 CACHE_NAME_RE = re.compile(r"(?i)cache|memo|cached")
 STORE_CALLS = {"create", "insert", "insertOne", "insertMany", "update", "updateOne", "updateMany", "save", "upsert",
                "findByIdAndUpdate", "findOneAndUpdate", "bulkCreate", "build", "createMany", "replaceOne"}
+# a custom repository method named for a write (updateById, saveProduct, createForUser) on a store-like receiver
+STORE_VERB_RE = re.compile(r"^(?:update|save|create|insert|upsert|patch|replace|add|store|put)(?:[A-Z_]\w*)$")
+STORE_RECV_RE = re.compile(r"(?i)repo(?:sitory)?s?$|model$|store$|dao$|^_?db$|database$|collection$|table$")
 VALIDATION_RE = re.compile(r"\.(?:parse|safeParse|parseAsync|validate|validateAsync|validateSync|assert|cast)\s*\(|"
                            r"validationResult\s*\(|matchedData\s*\(|\bcheckSchema\b|\bajv\b|\bJoi\b|\byup\b|\bcelebrate\b|"
                            r"\bvalidate\w*\s*\(|\bpick\s*\(|sanitize\w*\s*\(")
@@ -103,7 +106,27 @@ def _root_ident(n, src):
     return node_text(n, src) if n is not None and n.type == "identifier" else ""
 
 
-def _shared_and_cache(root, src, focuses):
+STORE_PATH_RE = re.compile(r"(?i)repositor|repo(?:s)?\b|store|models?\b|dao\b|(?:^|[/_.-])(?:data|db|database|seed\w*)(?:[/_.-]|$)")
+
+
+def _memo_shape(n, fn, target, src, path) -> bool:
+    """A get miss followed by a set of a computed value in the same function (memoisation). A record store (a
+    repository module standing in for a database, or a set that updates the record just read) is not a cache."""
+    if path is not None and STORE_PATH_RE.search("/".join(str(path).replace("\\", "/").split("/")[-2:])):
+        return False
+    ftxt = node_text(fn, src)
+    esc = re.escape(target)
+    got = re.search(rf"(?:const|let|var)\s+(\w+)\s*=\s*{esc}\s*\.\s*get\s*\([^;]*;?\s*if\s*\(\s*(!?)\s*\1\b", ftxt)
+    has = re.search(rf"if\s*\(\s*(!?)\s*{esc}\s*\.\s*has\s*\(", ftxt)
+    if not (got or has):
+        return False
+    wtxt = node_text(n, src)
+    if got and re.search(rf"\b{re.escape(got.group(1))}\b", wtxt):
+        return False  # the set stores an update of the record it just read: a store, not a memo
+    return True
+
+
+def _shared_and_cache(root, src, focuses, path=None):
     decls = _module_decls(root, src)
     code = src.decode("utf-8", errors="ignore")
     out = []
@@ -158,8 +181,7 @@ def _shared_and_cache(root, src, focuses):
             if op.startswith(("??=", "||=")) or re.search(rf"!\s*{re.escape(target)}\b|\b{re.escape(target)}\s*[!=]==?\s*"
                                                           rf"(?:null|undefined)", ctxt):
                 continue  # lazy one-time initialisation of a shared client
-        memo_use = init.startswith("new Map") and re.search(rf"\b{re.escape(target)}\s*\.\s*(?:has|get)\s*\(", code) and \
-            _handler_fn(n, src) is None  # get-then-set outside a handler: a memo table
+        memo_use = init.startswith("new Map") and _handler_fn(n, src) is None and _memo_shape(n, fn, target, src, path)
         if CACHE_NAME_RE.search(target) or re.search(r"(?i)lru|ttl|max", init) or memo_use:
             if write_kind == "index" and target not in cache_hits:
                 cache_hits[target] = n
@@ -239,6 +261,7 @@ def _validation(fn, src, path=None):
         if q is not None and q.type in {"call_expression", "new_expression"}:
             recv, name = callee(q, src)
             if name in STORE_CALLS or (recv == "Object" and name == "assign") or \
+                    (STORE_VERB_RE.match(name or "") and STORE_RECV_RE.search(recv.split(".")[-1] or "")) or \
                     (q.type == "new_expression" and re.match(r"[A-Z]", name or recv)):
                 hit = q
         if hit is not None:
@@ -458,6 +481,15 @@ def _remote(call, src) -> bool:
     return bool(recv) and bool(REMOTE_RECV_RE.search(r)) and not re.search(r"(?i)prisma|db|repo|model|cache|redis", recv)
 
 
+JS_FILTERS = {"filter", "slice", "find", "findLast", "some"}
+
+
+def _js_filtered(var, btxt) -> bool:
+    """Every later use of the loaded array is a filter / slice the query could have done (load then filter)."""
+    uses = re.findall(rf"(?<![\w.$]){re.escape(var)}\b(?:\s*\.\s*(\w+))?", btxt)
+    return bool(uses) and all(u in JS_FILTERS | {"sort"} for u in uses) and any(u in JS_FILTERS for u in uses)
+
+
 def _unbounded(fn, src):
     out = []
     body = fn.child_by_field_name("body")
@@ -498,6 +530,12 @@ def _unbounded(fn, src):
             nm = d.child_by_field_name("name")
             names = [node_text(x, src) for x in iter_nodes(nm) if x.type in {"identifier", "shorthand_property_identifier_pattern"}]
             var = names[0] if names else None
+        if var and d is not None and _js_filtered(var, btxt.replace(node_text(d, src), "", 1)):
+            out.append(_f("UNBOUNDED_QUERY", n, "nodejs-performance", f"{node_text(n, src)[:60]} then filtered in memory",
+                          "the whole collection is loaded; filter / slice run on the array afterwards",
+                          "database, memory and response time",
+                          "Every row is read only to keep a few. Put the condition and the limit in the query."))
+            continue
         direct = enclosing(n, {"call_expression"})
         if not ((var and re.search(rf"\b(?:res|reply)\.(?:json|send|render)\(\s*(?:\{{\s*)?{re.escape(var)}\b|return\s+{re.escape(var)}\s*;",
                                    btxt)) or (direct is not None and _resp_call(direct, src))):
@@ -513,7 +551,7 @@ def analyze(root, src: bytes, focuses, path=None) -> list[dict]:
     out: list[dict] = []
     test = path is not None and bool(TEST_PATH_RE.search(str(path).replace("\\", "/")))
     if {"quality", "performance"} & set(focuses):
-        out += _shared_and_cache(root, src, focuses)
+        out += _shared_and_cache(root, src, focuses, path)
     for n in iter_nodes(root):
         t = n.type
         if t in FUNCTION_LIKE:

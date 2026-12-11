@@ -36,6 +36,25 @@ INVARIANT_TYPES = {"JsonSerializerOptions": "build it once (static readonly) and
 INVARIANT_FACTORIES = {("SHA256", "Create"), ("SHA1", "Create"), ("MD5", "Create"), ("SHA512", "Create"),
                        ("Aes", "Create"), ("RandomNumberGenerator", "Create"),
                        ("TimeZoneInfo", "FindSystemTimeZoneById")}
+METHOD_TYPES = {"method_declaration", "constructor_declaration", "local_function_statement", "accessor_declaration",
+                "operator_declaration", "conversion_operator_declaration"}
+SET_INIT_RE = re.compile(r"\.To(?:HashSet|Dictionary|Lookup|FrozenSet|FrozenDictionary|ImmutableHashSet|"
+                         r"ImmutableDictionary|SortedSet)\b|new\s+(?:HashSet|Dictionary|SortedSet)\b")
+
+
+def _ends_as_set(init: str) -> bool:
+    """`(await q.ToListAsync()).ToHashSet()`: the last materialisation decides the type, not the first."""
+    flat = init.strip()
+    for _ in range(20):  # drop nested argument lists / initializers: only the outer construction and chain remain
+        nxt = re.sub(r"\([^()]*\)", "<args>", re.sub(r"\{[^{}]*\}", "<init>", flat))
+        if nxt == flat:
+            break
+        flat = nxt
+    s = [m.start() for m in SET_INIT_RE.finditer(flat)]
+    l = [m.start() for m in re.finditer(r"\.To(?:List|Array)(?:Async)?\b|new\s+(?:List<|\w+\[)", flat)]
+    return bool(s) and (not l or max(s) > max(l))
+
+
 LIST_TYPE_RE = re.compile(r"^(?:System\.Collections\.Generic\.)?(?:List|IList|IReadOnlyList|ICollection|"
                           r"IReadOnlyCollection|IEnumerable|Collection)<.+>\??$|^\w+(?:<.+>)?\[\]\??$")
 LIST_INIT_RE = re.compile(r"\.ToList\(\)|\.ToArray\(\)|new\s+List<|\.ToListAsync\(|new\s+\w+\[\s*\w*\s*\]$")
@@ -221,6 +240,61 @@ class CSharpSpec(Spec):
         btxt = text(body if body is not None else lam, src)
         return any(re.search(rf"\b{re.escape(nm)}\b", btxt) for nm in names if nm not in ("var",))
 
+    def _scoped_decl(self, ctx, name, call):
+        """The declaration `name` refers to at `call`: a local / parameter of the enclosing method, else a member
+        declared outside every method (a same-named local of another method is not it)."""
+        m = call.parent
+        while m is not None and m.type not in METHOD_TYPES:
+            m = m.parent
+        ds = ctx["decls"].get(name, [])
+        if m is None:
+            return self._decl(ctx, name, call.start_byte)
+        inside = [d for d in ds if m.start_byte <= d[0] < call.start_byte]
+        if inside:
+            return max(inside, key=lambda d: d[0])
+        root = call
+        while root.parent is not None:
+            root = root.parent
+        outside = []
+        for d in ds:
+            x = root.descendant_for_byte_range(d[0], d[0])
+            while x is not None and x.type not in METHOD_TYPES:
+                x = x.parent
+            if x is None:
+                outside.append(d)
+        return max(outside, key=lambda d: d[0]) if outside else None
+
+    def _fixed_coll(self, name, ctx, src, at) -> bool:
+        """A collection that cannot grow with data: literal-initialised, a static readonly field, enum values."""
+        name = name.strip()
+        if re.search(r"Enum\.GetValues|^new\s*(?:\w+\s*)?\[\s*\]\s*\{|^\[", name):
+            return True
+        if not re.fullmatch(r"(?:this\.)?\w+", name):
+            return False
+        name = name.replace("this.", "")
+        d = self._decl(ctx, name, at)
+        if d is not None and d[2]:
+            return True
+        code = ctx.get("code")
+        if code is None:
+            code = ctx["code"] = src.decode("utf-8", errors="ignore")
+        return bool(re.search(rf"\bstatic\s+readonly\s+[^;=]*?\b{re.escape(name)}\s*=|\bconst\s+[^;=]*?\b{re.escape(name)}\s*=",
+                              code))
+
+    def _frame_coll(self, q, src):
+        """Text of the collection the frame `q` iterates (foreach right side, or the LINQ receiver of a lambda)."""
+        if q.type == "foreach_statement":
+            r = q.child_by_field_name("right")
+            return text(r, src) if r is not None else None
+        if q.type in self.ANON_FUNCS:
+            inv = q.parent
+            while inv is not None and inv.type != "invocation_expression":
+                inv = inv.parent
+            if inv is not None:
+                recv, _ = invocation_name(inv, src)
+                return recv
+        return None
+
     def lookup(self, call, src, ctx):
         if call.type != "invocation_expression":
             return None
@@ -231,7 +305,7 @@ class CSharpSpec(Spec):
         r = recv[5:] if recv.startswith("this.") else recv
         if not re.fullmatch(r"\w+", r):
             return None
-        d = self._decl(ctx, r, call.start_byte)
+        d = self._scoped_decl(ctx, r, call)
         if d is None or d[2] or capped(call, r, self.FUNCS, src):
             return None
         if name in PREDICATE_LOOKUPS:  # a list built inside the loop body is per-item data, not the shared haystack
@@ -242,8 +316,20 @@ class CSharpSpec(Spec):
                 return None
             if q is None or not self._pred_uses_item(call, q, src):
                 return None  # predicate never reads the item: a constant scan, not a per-item join
+            if self._fixed_coll(r, ctx, src, call.start_byte):
+                return None  # the haystack is a fixed set (literal / static readonly / enum values)
+            body_txt = text(q, src)
+            if re.fullmatch(r"new\s*(?:List<.+>)?\s*\(\s*\)|\[\s*\]", d[3].strip()) and \
+                    re.search(rf"\b{re.escape(r)}\s*\.\s*(?:Add|AddRange|Insert)\s*\(", body_txt):
+                return None  # dedupe against the output being built in this loop (`if (!seen.Any(..)) seen.Add(..)`)
+        fq = call.parent
+        while fq is not None and fq.type not in LOOP_TYPES and fq.type not in self.ANON_FUNCS:
+            fq = fq.parent
+        outer = self._frame_coll(fq, src) if fq is not None else None
+        if outer and self._fixed_coll(outer, ctx, src, fq.start_byte):
+            return None  # the loop runs over a small fixed set: O(k*n) with a constant k
         ty, init = d[1], d[3]
-        if not (LIST_TYPE_RE.match(ty) or (ty == "var" and LIST_INIT_RE.search(init))):
+        if not (LIST_TYPE_RE.match(ty) or (ty == "var" and LIST_INIT_RE.search(init) and not _ends_as_set(init))):
             return None
         # A Contains inside a lambda handed to an EF query becomes SQL `IN`, not a scan.
         p = call.parent

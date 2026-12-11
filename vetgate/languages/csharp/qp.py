@@ -50,6 +50,8 @@ CT_AWARE = {"ToListAsync", "ToArrayAsync", "ToDictionaryAsync", "FirstAsync", "F
             "GetByteArrayAsync", "GetStreamAsync", "GetFromJsonAsync", "PostAsJsonAsync", "PutAsJsonAsync",
             "ReadAsStringAsync", "ReadFromJsonAsync", "ReadAsByteArrayAsync", "ReadAsStreamAsync", "LastOrDefaultAsync",
             "LastAsync", "ExecuteSqlRawAsync", "ExecuteSqlInterpolatedAsync"}
+CT_WRITES = {"SaveChangesAsync", "ExecuteUpdateAsync", "ExecuteDeleteAsync", "ExecuteSqlRawAsync",
+             "ExecuteSqlInterpolatedAsync"}
 HTTP_CALLS = {"GetAsync", "PostAsync", "PutAsync", "DeleteAsync", "PatchAsync", "SendAsync", "GetStringAsync",
               "GetByteArrayAsync", "GetStreamAsync", "GetFromJsonAsync", "PostAsJsonAsync", "PutAsJsonAsync"}
 HTTP_RECV_RE = re.compile(r"(?i)http|client$|^_?client|api$")
@@ -265,15 +267,23 @@ def _shared_state(root, src, code):
     return quality, perf
 
 
-def _unbounded_cache(root, src, code):
+def _unbounded_cache(root, src, code, test=False):
     """A dictionary field used as get-then-store cache (TryGetValue / ContainsKey and a write) with no eviction."""
     out = []
+    if test:
+        return out  # a test process lives for one run
     fields = _fields(root, src)
     for name, (fdecl, ty, mods, init) in fields.items():
         if not (re.search(r"Dictionary<|Hashtable", ty) or re.search(r"Dictionary<", init)):
             continue
         cls = _cls(fdecl)
-        if cls is None or not ("static" in mods or _singletonish(cls, src, code) or CACHE_NAME_RE.search(name)):
+        cache_named = bool(CACHE_NAME_RE.search(name))
+        cls_name = node_text(cls.child_by_field_name("name"), src) if cls is not None and \
+            cls.child_by_field_name("name") is not None else ""
+        # long-lived only: static, a singleton-looking class, or a class that is itself a cache (an instance field of
+        # a scoped / transient service dies with the request)
+        if cls is None or not ("static" in mods or _singletonish(cls, src, code) or
+                               (cache_named and CACHE_NAME_RE.search(cls_name))):
             continue
         body = node_text(cls, src).replace(node_text(fdecl, src), "")
         esc = re.escape(name)
@@ -292,6 +302,20 @@ def _unbounded_cache(root, src, code):
                 if m in {"TryAdd", "Add", "GetOrAdd", "AddOrUpdate"} and recv.split(".")[-1] == name:
                     hit = n
             if hit is not None and enclosing(hit, {"constructor_declaration"}) is None:
+                m = enclosing(hit, METHODS | {"accessor_declaration"})
+                mtxt = node_text(m, src) if m is not None else ""
+                # cache-shaped use: a miss check and a store in the same method (memoisation). GetOrAdd on a
+                # throttle / lock / rate window keyed per entity is per-key state, not a cache, unless it is named one.
+                miss = re.search(rf"\b{esc}\s*\.\s*(?:TryGetValue|ContainsKey)\b", mtxt) or \
+                    (cache_named and re.search(rf"\b{esc}\s*\.\s*GetOrAdd\b", mtxt))
+                if not miss or re.search(r"(?i)ttl|expir|maxage|lifetime|stale", mtxt):
+                    continue  # no memo shape, or entries are aged out on read (time-to-live)
+                val = node_text(hit.child_by_field_name("right"), src) if hit.type == "assignment_expression" else \
+                    " ".join(node_text(a, src) for a in call_arguments(hit)[1:])
+                if not CACHE_NAME_RE.search(name) and re.search(r"(?i)^\s*(?:\w*now\w*|DateTime(?:Offset)?\.\w*Now|"
+                                                                r"\(?\s*\w+\s*\+\s*1\s*\)?)\s*$", val or ""):
+                    continue  # a last-seen time / counter per key (log throttle), not a stored result
+
                 out.append(_f("UNBOUNDED_CACHE", fdecl, "csharp-performance", f"'{name}' declared as an unbounded cache",
                               "no size limit, eviction or expiry", "process memory",
                               "See the write site reported below.", 0.6))
@@ -326,6 +350,11 @@ def _cancellation(root, src):
         body = fn.child_by_field_name("body") or next((c for c in fn.children if c.type in {"block", "arrow_expression_clause"}), None)
         if body is None:
             continue
+        btxt = node_text(body, src)
+        # the token is visibly managed (linked / timeout source) or already forwarded elsewhere: a write left without
+        # it is a deliberate "finish what was decided" (an audit row, a status update), not a forgotten token
+        managed = bool(re.search(r"CreateLinkedTokenSource|CancelAfter", btxt))
+        forwards = any(re.search(rf"[(,]\s*(?:\w+\s*:\s*)?{re.escape(t)}\s*[),]", btxt) for t in tokens)
         for aw in iter_nodes(body):
             if aw.type != "await_expression" or enclosing(aw, FUNCS).id != fn.id:
                 continue
@@ -341,6 +370,8 @@ def _cancellation(root, src):
                 inv = inner
                 recv, name = invocation_name(inv, src)
             if name not in CT_AWARE:
+                continue
+            if managed or (forwards and name in CT_WRITES):
                 continue
             args_txt = node_text(inv.child_by_field_name("arguments") or inv, src)
             above = src[max(0, inv.start_byte - 300):inv.start_byte].decode("utf-8", errors="ignore").split("\n")[-4:]
@@ -360,7 +391,8 @@ def _cancellation(root, src):
 
 
 # ---------------------------------------------------------------------------------------------- validation
-def _validation(root, src, code):
+def _validation(root, src, code, path=None):
+    from ...projectfacts import proves_fact
     out = []
     for n in iter_nodes(root):
         if n.type == "assignment_expression" and re.match(r"(?:\w+\.)*SuppressModelStateInvalidFilter\s*=\s*true",
@@ -397,6 +429,7 @@ def _validation(root, src, code):
                           and "Bind" not in node_text(p, src)}
         if not complex_params:
             continue
+        hit_any = False
         for inv in iter_nodes(fn):
             if inv.type != "invocation_expression":
                 continue
@@ -414,6 +447,39 @@ def _validation(root, src, code):
                               "database row", "Every posted field, valid or not and including ones the form never "
                               "showed (overposting), is stored. Validate the model and map an input DTO onto the "
                               "entity field by field."))
+                hit_any = True
+        if hit_any or fn.type != "method_declaration" or (path is not None and proves_fact(path, "cs_validation_global")):
+            continue
+        # the DTO is copied field by field onto an entity that is then stored: still unvalidated (empty required
+        # fields, bad formats reach the database). Manual checks (BadRequest / ValidationProblem / throw) count.
+        if re.search(r"\b(?:BadRequest|ValidationProblem|UnprocessableEntity)\s*\(|\bthrow\s+new\s+\w*(?:Argument|"
+                     r"Validation)\w*|string\s*\.\s*IsNullOrWhiteSpace|string\s*\.\s*IsNullOrEmpty", btxt):
+            continue
+        if not any(re.search(rf"\b{re.escape(nm)}\s*\.\s*[A-Z]\w*", btxt) for nm in complex_params):
+            continue
+        persists = []
+        for inv in iter_nodes(fn):
+            if inv.type != "invocation_expression":
+                continue
+            recv, name = invocation_name(inv, src)
+            if name in {"Add", "AddAsync", "AddRange", "Update", "SaveChanges", "SaveChangesAsync", "InsertOne",
+                        "InsertOneAsync", "Insert", "InsertAsync"} and \
+                    (DB_ROOT_RE.match(recv.replace("this.", "").split(".")[0].lstrip("_")) or
+                     re.search(r"(?i)db|context|repo|collection", recv)):
+                persists.append(inv)
+        if persists:
+            first = persists[0]
+            out.append(_f("REQUEST_BODY_UNVALIDATED", first, "csharp-quality",
+                          "posted model stored without validation",
+                          "controller without [ApiController], no ModelState / validator check",
+                          "database row", "The model binder never rejects invalid input here: missing required "
+                          "fields and bad formats are copied onto the entity and stored. Add [ApiController] or "
+                          "check ModelState.IsValid (return the errors) before saving."))
+            last = persists[-1]
+            if line_of(last) - line_of(first) > 3:
+                out.append(_f("REQUEST_BODY_UNVALIDATED", last, "csharp-quality", "posted model stored without validation",
+                              "see the first persist call reported above", "database row",
+                              "Same unvalidated input, saved here.", 0.6))
     return out
 
 
@@ -446,7 +512,10 @@ def _misc(root, src, code, path_txt, focuses, test=False):
                 bare = p is not None and p.type == "expression_statement"
                 fn = enclosing(n, FUNCS)
                 if (discard or (bare and fn is not None and _is_async(fn, src))) and \
-                        not re.search(r"(?i)queue|channel|writer|background|fire", recv + name):
+                        not re.search(r"(?i)queue|channel|writer|background|fire", recv + name) and \
+                        not (discard and (re.search(r"(?i)log|audit|trace|telemetry|metric", recv.split(".")[-1] + name)
+                                          or enclosing(n, {"catch_clause"}) is not None)):
+                    # `_ = log.WriteAsync(..)` / a discard inside a catch: deliberate best-effort side work
                     out.append(_f("FIRE_AND_FORGET_TASK", n, "csharp-practices", f"{name}(...) not awaited",
                                   "task discarded: no await, error handling or host lifetime",
                                   "unobserved failures / work cut off",
@@ -454,6 +523,10 @@ def _misc(root, src, code, path_txt, focuses, test=False):
                                   "before the work does. Await it, or hand it to a background queue / hosted service."))
         elif t == "object_creation_expression" and "practices" in focuses:
             ty = node_text(n.child_by_field_name("type"), src).split(".")[-1].split("<")[0]
+            stmt = enclosing(n, {"local_declaration_statement", "using_statement"})
+            if ty == "SmtpClient" and stmt is not None and (stmt.type == "using_statement" or
+                                                             node_text(stmt, src).lstrip().startswith("using")):
+                continue  # one disposed SmtpClient per message is its intended use (it cannot send concurrently)
             if ty in PER_CALL_CLIENTS:
                 m = enclosing(n, FUNCS)
                 if m is not None and enclosing(n, {"constructor_declaration"}) is None and \
@@ -526,6 +599,14 @@ def _unbounded_query(root, src):
                 continue
             var = node_text(decl.child_by_field_name("name") or decl.named_children[0], src)
             ftxt = node_text(h, src)
+            if _filtered_in_memory(var, ftxt.replace(node_text(decl, src), "", 1)) and \
+                    not SMALL_TABLE_RE.search(recv.split(".")[-1]):
+                out.append(_f("UNBOUNDED_QUERY", inv, "csharp-performance", f"{recv}.{name}() then filtered in memory"[:90],
+                              "the whole table is loaded; Where / Take run on the list afterwards",
+                              "database, memory and response time",
+                              "Every row is read and materialised only to keep a few. Apply the Where / Take on the "
+                              "query, before ToList, so the database does the filtering."))
+                continue
             if re.search(rf"\bforeach\s*\([^)]*\bin\s+{re.escape(var)}\b|\b{re.escape(var)}\s*\.\s*(?:Select|Where|Take|"
                          rf"Skip|GroupBy|ForEach|Count|First)", ftxt):
                 continue
@@ -537,6 +618,22 @@ def _unbounded_query(root, src):
                       "The response grows with the table (slow, memory-heavy, a denial-of-service lever). Page it "
                       "(Skip/Take with a capped page size) or cap it in the query."))
     return out
+
+
+# reference tables that stay small (a fixed lookup set loaded whole is fine)
+SMALL_TABLE_RE = re.compile(r"(?i)countr|currenc|languag|locale|status|type|role|setting|config|lookup|enum|unit|"
+                            r"timezone|region|permission|feature|flag")
+IN_MEMORY_FILTERS = {"Where", "Take", "Skip", "First", "FirstOrDefault", "Single", "SingleOrDefault", "TakeLast",
+                     "Last", "LastOrDefault"}
+ORDERING = {"OrderBy", "OrderByDescending", "ThenBy", "ThenByDescending"}
+
+
+def _filtered_in_memory(var, ftxt) -> bool:
+    """Every later use of the loaded list is a filter / take the query could have done (load then filter)."""
+    uses = re.findall(rf"(?<![\w.]){re.escape(var)}\b(?:\s*\.\s*(\w+))?", ftxt)
+    if not uses or any(u not in IN_MEMORY_FILTERS | ORDERING for u in uses):
+        return False
+    return any(u in IN_MEMORY_FILTERS for u in uses)
 
 
 def _sequential(root, src):
@@ -603,19 +700,24 @@ def _sync_hash(root, src):
     return out
 
 
+TEST_CLASS_RE = re.compile(r"\[\s*(?:Fact|Theory|Test|TestMethod|TestCase|TestFixture|TestClass)\b")
+
+
 def analyze(root, src: bytes, code: str, path, focuses) -> list[dict]:
     out: list[dict] = []
     path_txt = str(path).replace("\\", "/")
+    test_code = bool(TEST_CLASS_RE.search(code)) or (TEST_PATH_RE.search(path_txt) is not None and
+                                                     not re.search(r"(?i)controller|endpoint|handler", path_txt))
     if "quality" in focuses:
         q, _ = _shared_state(root, src, code)
-        out += q
+        out += [] if test_code else q
         out += _cancellation(root, src)
-        out += _validation(root, src, code)
+        out += _validation(root, src, code, path)
     if {"quality", "practices"} & set(focuses):
         out += _misc(root, src, code, path_txt, focuses, TEST_PATH_RE.search(path_txt) is not None)
     if "performance" in focuses:
-        out += _unbounded_cache(root, src, code)
+        out += _unbounded_cache(root, src, code, test_code)
         out += _unbounded_query(root, src)
-        out += _sequential(root, src)
+        out += [] if test_code else _sequential(root, src)
         out += _sync_hash(root, src)
     return out
