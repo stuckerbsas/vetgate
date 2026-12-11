@@ -118,3 +118,23 @@ bounded refund (K7), decimal / cents (K9).
 ## Tests
 - tests/test_money_r3.py (96 cases, per-kind rule ids), fixtures/{csharp,nodejs,php}/payments_r3_fixture.*.
 - Full suite `pytest -q -p no:cacheprovider`: 1294 passed. `run_fixtures.py --skip-fp`: all green.
+
+
+# Round 2 (pagos-traps-r4.md; held-out at 9f7e34d: det 15/24, FA 2/24)
+- A1/B1 refund: refund sink = any method naming the refund (verb prefixes too); the callee's declaration (same file /
+  project walk, interface -> implementation) decides; reported at the endpoint call when every body found takes the
+  amount unbounded. Without the project walk the call site is judged alone (A1 then still fires: no `.git`).
+- A2: CLIENT_TRUSTED_PRICE charge / persist findings need something priced (product / item / plan / order reference,
+  catalog lookup, line items, or a priced entity in the project). Not keyed on idempotency at all. Provider-field
+  findings unchanged. My k1/bad/cs_minimal (amount + nonce, nothing priced) moved to k8/bad (B5 shape).
+- B2: Tracker upgrades a request alias to money when it is arithmetic / reduce / sum over request prices; PHP
+  `collect(...)->sum(fn ...)` lambda parameter was never bound (group index bug).
+- B3: already reported (low) at 9f7e34d on my fixture; kept as a case.
+- B4: already handled (presence / length checks are not verification); length-check variant added.
+- B5: CHARGE_NO_IDEMPOTENCY on a local charge/capture/pay wrapper (also bare `captureCharge(...)`) receiving a request
+  amount and a request payment instrument, with no key in the function.
+- B6: new PAYMENT_CHECK_STUB (low) at the constant return of a payment / settlement verifier stub.
+- Own cases: 116/116 with `.git` (kind-specific rule now required for bad cases). Cheap tests (r3, payments, money_*, hook): 58 passed; run_fixtures all green. test_payments admin-invoice expectation changed to silent (A2).
+- Doubt: A2 silence also drops the medium "charge" finding for unpriced direct charges (e.g. `/api/pay` with amount +
+  nonce only); such endpoints are now reported only by CHARGE_NO_IDEMPOTENCY (B5).
+- Doubt: `_project_priced` reads the whole project walk; in a big repo any Product / Plan class keeps the old behaviour.

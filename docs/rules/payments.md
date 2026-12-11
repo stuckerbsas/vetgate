@@ -108,6 +108,27 @@ runs.
   `subtotal * TAX_RATE`) or an upper-case `*_RATE` / `*_PCT` constant, unrounded. Integer cents rounded once
   (`Math.round(subtotalCents * VAT)`) stay quiet.
 
+## r4 additions (trap / miss notes)
+
+- **REFUND_UNBOUNDED, through the callee**: any method naming the refund (`RefundAsync`, `IssueRefundAsync`,
+  `processRefund`, not `getRefunds` / `refundable`) handed a request amount is a refund sink. Its declaration (this
+  file or, through the project walk, the implementing class) decides: a body that bounds that parameter by the
+  remaining balance (`amount > ledger.RefundableCents`, `amount > remaining` with `remaining = captured - refunded`,
+  `min(...)`) makes the endpoint safe; bodies that take it unbounded are reported at the endpoint's call line. No
+  visible body: the call site is judged alone, as before.
+- **CLIENT_TRUSTED_PRICE, nothing priced**: a charge / persist finding needs something priced: a product / item /
+  plan / order reference in the request, a catalog lookup, line items, or a priced entity declared in the project.
+  Without any, the amount is the operation's parameter ("charge this account this amount"). Provider fields
+  (Stripe `amount` from the request) are still reported. Arithmetic over request prices in a reduce / sum
+  (`items.reduce((s, i) => s + i.price * i.quantity, 0)`, Laravel `collect($lines)->sum(fn ($l) => ...)`) is money.
+- **CHARGE_NO_IDEMPOTENCY, direct charge endpoints**: a local charge / capture wrapper (`captureCharge(...)`,
+  `_processor.CaptureAsync(...)`) handed both a request amount and a request payment instrument (card token, nonce,
+  payment method), with no idempotency key in the function.
+- **PAYMENT_CHECK_STUB** (new, low): a payment / settlement / transfer verifier (`VerifyPaymentAsync`, `isPaid`,
+  `confirmSettlement`, `IsTransferSettledAsync`) whose body only returns a constant success (`true`,
+  `Task.FromResult(true)`, `{ success: true, ... }` with literal / pass-through values, `Status.Approved`). Reported at
+  the return. Fake / mock / stub / sandbox / test files and classes are skipped.
+
 Suppress one line with `// vetgate-ignore: CLIENT_TRUSTED_PRICE -- reason` (`#` in PHP, `--` in SQL).
 
 ## Limits (by design: low noise first)

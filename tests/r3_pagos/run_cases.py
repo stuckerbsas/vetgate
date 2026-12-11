@@ -16,7 +16,13 @@ PAY = {"CLIENT_TRUSTED_PRICE", "PAYMENT_WEBHOOK_UNVERIFIED", "COUPON_REUSE_RACE"
        "CHARGE_NO_IDEMPOTENCY", "PAID_CALL_UNCAPPED", "PAID_CALL_NO_CACHE", "BALANCE_LOST_UPDATE",
        "CLIENT_DISCOUNT_UNBOUNDED", "REFUND_UNBOUNDED", "CLIENT_BILLING_TERM", "CURRENCY_MINOR_UNITS",
        "PAYMENT_STATUS_UNCHECKED", "WEBHOOK_REPLAY_CREDIT", "CLIENT_QUANTITY_UNBOUNDED", "PAID_API_UNBOUNDED",
-       "COUPON_UNCHECKED", "CLIENT_CURRENCY"}
+       "COUPON_UNCHECKED", "CLIENT_CURRENCY", "PAYMENT_CHECK_STUB"}
+
+
+KIND_RULES = {"k1": {"CLIENT_TRUSTED_PRICE"}, "k2": {"CLIENT_TRUSTED_PRICE"}, "k3": {"CLIENT_TRUSTED_PRICE"},
+              "k4": {"PAYMENT_WEBHOOK_UNVERIFIED"}, "k5": {"CLIENT_DISCOUNT_UNBOUNDED"}, "k6": {"COUPON_REUSE_RACE"},
+              "k7": {"REFUND_UNBOUNDED"}, "k8": {"CHARGE_NO_IDEMPOTENCY"}, "k9": {"MONEY_FLOAT"},
+              "k10": {"PAYMENT_CHECK_STUB"}}
 
 
 def scan_case(case: Path) -> list[tuple[str, int, str, str]]:
@@ -56,7 +62,7 @@ if __name__ == "__main__":
     good = total = 0
     for kind, label, case in all_cases():
         res = scan_case(case)
-        ok = bool(res) if label == "bad" else not res
+        ok = bool({r[2] for r in res} & KIND_RULES[kind]) if label == "bad" else not res
         good += ok
         total += 1
         print(f"{'PASS' if ok else 'FAIL'} {kind}/{label}/{case.name}: " + "; ".join(f"{r[0]}:{r[1]} {r[2]}({r[3]})" for r in res))

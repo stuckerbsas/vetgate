@@ -217,6 +217,7 @@ class Tracker:
     def __init__(self, unit: Unit):
         self.text = unit.text
         self.roots = set(unit.roots)
+        self._given = set(unit.roots)
         self.money = set(unit.money)
         self.product_ref = False
         self._propagate()
@@ -267,7 +268,9 @@ class Tracker:
             for r, start, segs, end, lams in list(self.chains(t)):
                 if set(tokens(" ".join(segs))) & {"product", "products", "sku", "skus", "plan", "item", "items",
                                                    "variant", "course", "ticket", "cart", "line", "lines", "offer",
-                                                   "package", "productid", "lineitems"}:
+                                                   "package", "productid", "lineitems", "order", "orderid", "booking",
+                                                   "reservation", "subscription", "invoice", "trip", "ride", "rental",
+                                                   "enrollment", "seat", "room", "shipment", "event"}:
                     self.product_ref = True
                 for ps in lams:
                     self.product_ref = True
@@ -286,7 +289,7 @@ class Tracker:
             for m in PHP_MAP_RE.finditer(t):
                 stmt = t[m.start():t.find(";", m.end()) if ";" in t[m.end():] else len(t)]
                 if any(True for _ in self.chains(stmt)):
-                    for p in _lambda_params(f"({m.group(1)}) =>"):
+                    for p in _lambda_params(f"({m.group(1) or m.group(2) or ''}) =>"):
                         self.roots.add(p)
             for m in DESTRUCT_RE.finditer(t):
                 rhs = _rhs(t, m.end())
@@ -298,7 +301,14 @@ class Tracker:
                 if lhs in KEYWORDS:
                     continue
                 rhs = _rhs(t, m.end())
-                if self.money_use(rhs) and lhs not in self.roots:
+                mu = self.money_use(rhs)
+                if mu and lhs not in self.roots:
+                    self.money.add(lhs)
+                elif mu and lhs not in self._given and re.search(
+                        r"[*+/]|\s-\s|(?:\.|->)\s*(?:reduce|sum|Sum|Aggregate)\s*\(", rhs):
+                    # bound as a request alias on an earlier pass (`items.reduce(...)` starts with a request root), but
+                    # it is arithmetic over request prices: a money value
+                    self.roots.discard(lhs)
                     self.money.add(lhs)
                 elif self.starts_with_root(rhs) or (DESER_RE.search(rhs) and any(True for _ in self.chains(rhs))):
                     self.roots.add(lhs)
@@ -497,7 +507,21 @@ def _bounded_tips(text: str) -> set[str]:
     return out
 
 
-def client_trusted_price(unit: Unit, module: str) -> list[dict]:
+PRICED_ENTITY_RE = re.compile(r"\b(?:class|record|interface|model|type|table|CREATE\s+TABLE)\s+[\[\"`]?\w*(?:Product|Catalog|"
+                              r"Sku|PriceList|PricePlan|Plan|MenuItem|Course|Ticket|Offer|Variant|products|plans|"
+                              r"catalog|prices)\w*", re.I)
+
+
+def _project_priced(path) -> bool:
+    """Some project file declares a priced entity (product, catalog, SKU, plan, price list...)."""
+    from .projectdefs import sources
+    for _p, _lang, t in (sources(path) or []):
+        if PRICED_ENTITY_RE.search(t):
+            return True
+    return False
+
+
+def client_trusted_price(unit: Unit, module: str, path=None) -> list[dict]:
     if not unit.endpoint:
         return []
     # a refund amount is typed by staff on purpose: once the handler bounds it by what was captured
@@ -621,6 +645,11 @@ def client_trusted_price(unit: Unit, module: str) -> list[dict]:
     # a client money local stored / sent: also where it was taken from the request (`$fee = (int) $data['fee']`),
     # the line the fix goes on
     # (only for a low finding: the medium / high ones keep their single line)
+    # nothing priced (no product / item / plan / order reference in the request, no catalog lookup, no line items,
+    # no priced entity in the project): the amount is the operation's own parameter ("charge this account this
+    # amount"), not a price the server should own; only a payment-provider field keeps it
+    if not tr.product_ref and not catalog and not _project_priced(path):
+        best = {ln: v for ln, v in best.items() if v[0] in ("provider", "passthrough")}
     for line, (kind, key, expr) in list(best.items()):
         low = catalog or low_ctx or (kind == "persist" and not tr.product_ref)
         if low and kind in ("provider", "persist") and expr in tr.money and expr not in tr.roots:
@@ -1305,7 +1334,7 @@ def analyze_units(units: list[Unit], file_text: str, module: str, path=None) -> 
     out = []
     for u in units:
         try:
-            out += client_trusted_price(u, module)
+            out += client_trusted_price(u, module, path)
             out += client_price_attribute(u, module)
             out += payment_webhook_unverified(u, file_text, module, path)
             out += coupon_reuse_race(u, file_text, module)

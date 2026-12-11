@@ -10,19 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests" / "r3_pagos"))
 
-from run_cases import all_cases, scan_case  # noqa: E402
+from run_cases import KIND_RULES, all_cases, scan_case  # noqa: E402
 
-KIND_RULES = {
-    "k1": {"CLIENT_TRUSTED_PRICE"},
-    "k2": {"CLIENT_TRUSTED_PRICE"},
-    "k3": {"CLIENT_TRUSTED_PRICE"},
-    "k4": {"PAYMENT_WEBHOOK_UNVERIFIED"},
-    "k5": {"CLIENT_DISCOUNT_UNBOUNDED"},
-    "k6": {"COUPON_REUSE_RACE"},
-    "k7": {"REFUND_UNBOUNDED"},
-    "k8": {"CHARGE_NO_IDEMPOTENCY"},
-    "k9": {"MONEY_FLOAT"},
-}
 
 
 class R3PaymentKinds(unittest.TestCase):
