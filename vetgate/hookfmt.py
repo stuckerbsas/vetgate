@@ -130,6 +130,11 @@ RULE_FIX = {
     "SQL_INJ": "pass request values as bound parameters; never build SQL text from them",
     "THREAD_SLEEP_IN_ASYNC": "use await Task.Delay(delay, ct) instead of Thread.Sleep",
     "WEAK_CRYPTO": "use SHA-256+ / HMAC-SHA256 / AES-GCM; PBKDF2 / Argon2 / bcrypt for passwords",
+    # r3 (vetgate/sec_r3.py)
+    "AUTH_PLAINTEXT_PASSWORD": "store a password hash and check it with the hasher's verify function",
+    "AUTH_MASTER_PASSWORD": "remove the hard-coded password; use audited impersonation for support access",
+    "AUTH_STUB_ALWAYS_TRUE": "implement the verification, or fail closed until it exists",
+    "DEV_MODE_IN_PRODUCTION": "enable debug / developer pages only behind a development-environment check",
 }
 
 _IMPERATIVE = frozenset("""

@@ -274,7 +274,9 @@ def rule_endpoint_no_auth(node, src: bytes, out: list, path: str = ""):
         return  # intra-file scope: a custom base controller may declare the policy elsewhere
     is_function = "Function" in method_attrs or "FunctionAttribute" in method_attrs  # its AuthorizationLevel is local
     if not is_function and path and policy_decided_elsewhere(path, src.decode("utf-8", errors="ignore")):
-        return
+        from ...sec_r3 import cs_admin_write_in_slice
+        if not cs_admin_write_in_slice(node, src, path, method_attrs):
+            return
     name = node.child_by_field_name("name")
     cls = enclosing(node, {"class_declaration"})
     cls_name = cls.child_by_field_name("name") if cls is not None else None

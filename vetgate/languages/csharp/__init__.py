@@ -87,4 +87,8 @@ def _analyze(path: Path, source: bytes, focuses: list[str], options: dict) -> tu
     findings = yield_to(findings)
     from ... import agentic
     findings.extend(agentic.analyze(root, source, NAME, path, focuses, agentic.is_test_path(path, is_test_file), options))
+    if "security" in focuses:  # r3 security rules / clean-trap refinements (vetgate/sec_r3.py)
+        from ... import sec_r3
+        findings = sec_r3.refine(NAME, path, code, findings)
+        findings.extend(sec_r3.analyze(NAME, path, code, findings))
     return findings, root.has_error

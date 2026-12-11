@@ -75,6 +75,11 @@ def analyze(path: Path, source: bytes, focuses: list[str], options: dict) -> tup
     findings = yield_to(findings)
     from ... import agentic
     findings += agentic.analyze(root, source, NAME, path, focuses, agentic.is_test_path(path, is_test_file), options)
+    if "security" in focuses:  # r3 security rules / clean-trap refinements (vetgate/sec_r3.py)
+        from ... import sec_r3
+        _text = source.decode("utf-8", errors="ignore")
+        findings = sec_r3.refine(NAME, path, _text, findings)
+        findings += sec_r3.analyze(NAME, path, _text, findings)
     if path.suffix.lower() in {".jsx", ".tsx"}:
         from ...markup import analyze as markup_analyze
         findings += markup_analyze(source.decode("utf-8", errors="ignore"), focuses, NAME)

@@ -97,6 +97,9 @@ def check_file(path: Path) -> dict | None:
     return f
 
 
+NODE_ENV_LOCAL_RE = re.compile(r'"(?:next|vite|react-scripts|@vue/cli-service|nuxt|nuxt3|@remix-run/\w+|astro|'
+                               r'@sveltejs/kit|dotenv-flow|@next/env|gatsby|@angular/cli|expo|@vitejs/\w+|'
+                               r'@nestjs/config|wrangler|vercel|parcel)"\s*:')
 SYMFONY_DOTENV_RE = re.compile(r'"symfony/(?:dotenv|framework-bundle|runtime|flex)"')
 
 
@@ -104,8 +107,12 @@ def _reads_env_local(d: Path) -> bool:
     """Whether the project in `d` uses a toolchain that reads `.env.local` / `.env.*.local` (Node tooling: Next, Vite,
     CRA, dotenv-flow...; Symfony Dotenv). A Laravel / plain PHP app (it reads `.env` and `.env.<APP_ENV>`) or a .NET
     app with no package.json never creates those files, so ignoring `.env` is not a gap there. Unknown: True."""
-    if (d / "package.json").exists():
-        return True
+    if (d / "package.json").exists():  # r3: only toolchains that load .env.local (plain dotenv reads .env alone)
+        try:
+            pkg = (d / "package.json").read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            return True
+        return bool(NODE_ENV_LOCAL_RE.search(pkg)) or '"workspaces"' in pkg
     try:
         names = {e.name for e in os.scandir(d)}
     except OSError:
