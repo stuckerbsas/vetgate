@@ -75,7 +75,7 @@ router.get('/p2', async (ctx) => {
 });
 
 app.post('/theme', (req, res) => {
-  res.cookie('theme', req.body.theme === 'dark' ? 'dark' : 'light', { httpOnly: false, secure: false }); // EXPECT: INSECURE_COOKIE (low only: UI preference cookie)
+  res.cookie('theme', req.body.theme === 'dark' ? 'dark' : 'light', { httpOnly: false, secure: false }); // SAFE: UI preference cookie, nothing to steal (r4)
   res.cookie('session', req.body.s, { httpOnly: true, secure: false }); // EXPECT: INSECURE_COOKIE
   res.cookie('remember_me', '1', { httpOnly: true, secure: false }); // EXPECT: INSECURE_COOKIE
   res.sendStatus(204);

@@ -206,7 +206,13 @@ def log_only_derived(text: str, line: int) -> bool:
 
 # ------------------------------------------------------------------ refine: fixed-table SQL parts
 def _cs_fixed_lookup(text: str, var: str) -> bool:
-    """`var` is assigned from a lookup in a static readonly table of string literals, with a literal fallback."""
+    """`var` is assigned from a lookup in a static readonly table of string literals, with a literal fallback, or from
+    a switch expression whose every arm is a string literal."""
+    sw = re.search(r"\b(?:var|string)\s+" + re.escape(var) + r"\s*=\s*[\w.?]+\s+switch\s*\{(?P<arms>[^{}]*)\}\s*;", text)
+    if sw:
+        arms = [a.strip() for a in sw.group("arms").split(",") if a.strip()]
+        return bool(arms) and all(re.fullmatch(r'(?:"[^"]*"|_|[\w.]+|"[^"]*"\s+or\s+"[^"]*")\s*'
+                                               r'(?:when\s+[^=]+)?=>\s*"[^"]*"', a) for a in arms)
     m = re.search(r"\bvar\s+" + re.escape(var) + r"\s*=\s*(\w+)\.TryGetValue\s*\([^;]*?out\s+(?:var|string)\s+(\w+)\s*\)"
                   r"\s*\?\s*\2\s*:\s*\"[^\"]*\"\s*;", text)
     if not m:
@@ -256,6 +262,130 @@ def _php_validation_rule(text: str, line: int) -> bool:
 
 
 # ------------------------------------------------------------------ refine entry
+NON_AUTH_COOKIE_RE = re.compile(r"(?i)^(?:ui[-_]?)?(?:theme|color[-_]?scheme|dark[-_]?mode|lang|language|locale|culture|"
+                                r"\.AspNetCore\.Culture|tz|timezone|currency|consent|cookie[-_]?consent|"
+                                r"cookies[-_]?accepted|pref\w*|layout|sidebar\w*|font[-_]?size|banner\w*|"
+                                r"dismissed\w*|tour\w*|last[-_]?visit)$")
+
+
+IO_CALL_RE = re.compile(r"(?i)\b(?:db|knex|prisma|pool|client|conn\w*|sql\w*|repo\w*|_context|context|dbContext|"
+                        r"session|fs|axios|http\w*|redis|mongo\w*|stripe|s3|DB|PDO|\$pdo|\$db)\s*(?:\.|->|::)\s*\w+\s*\(|"
+                        r"\bfetch\s*\(|\b(?:exec|spawn|execFile|query|execute)\w*\s*\(|\bawait\s+\w+\.(?:find|save|create|"
+                        r"update|delete|insert|select)\w*\s*\(|\bSaveChanges\w*\s*\(|\bfile_get_contents\s*\(|\bcurl_")
+THROW_RE = re.compile(r"\bthrow\s+(?:new\s+)?(?P<t>[\w\\.]+)\s*\((?P<a>[^;]*)\)\s*;")
+
+
+def _client_message_4xx(text: str, line: int) -> bool:
+    """catch (e) { return 4xx with e.message }: safe when the try only reaches code of this file that throws errors
+    with literal text (validation written for the client) and does no database / file / network / process call."""
+    ln = text.split("\n")[line - 1]
+    if not re.search(r"\b(?:status\s*\(\s*4\d\d|sendStatus\s*\(\s*4\d\d|BadRequest|UnprocessableEntity|Conflict|"
+                     r"NotFound|StatusCode\s*\(\s*4\d\d|response\s*\([^;]*,\s*4\d\d|json\s*\([^;]*,\s*4\d\d|abort\s*\(\s*4\d\d)",
+                     ln) or re.search(r"(?i)\.stack\b|StackTrace|ToString\s*\(\s*\)|getTrace", ln):
+        return False
+    if not re.search(r"\.message\b|\.Message\b|->getMessage\s*\(", ln):
+        return False
+    before = text[:_line_start(text, line)]
+    c = max(before.rfind("catch"), 0)
+    t = before.rfind("try", 0, c)
+    if t < 0:
+        return False
+    body = _blank_comments(before[t:c], "csharp")
+    if IO_CALL_RE.search(body):
+        return False
+    throws = list(THROW_RE.finditer(_blank_comments(text, "csharp")))
+    return bool(throws) and all(re.match(r"\s*(?:\$?\w+\s*\.\s*)?['\"`][^'\"`$]*['\"`]\s*(?:,|$)", m.group("a")) or
+                                re.match(r"\s*['\"][^'\"]*['\"]\s*$", m.group("a")) for m in throws)
+
+
+def _admin_write_route(path, text: str, line: int) -> bool:
+    stmt = _statement_at(text, line)
+    if not re.search(r"(?i)(?:::|->|\.)\s*(?:post|put|patch|delete|destroy)\s*\(|\[Http(?:Post|Put|Patch|Delete)\b|"
+                     r"methods\s*:\s*\[?[^\]]*['\"](?:POST|PUT|PATCH|DELETE)", stmt):
+        return False
+    stem = Path(str(path)).stem.lower() if path is not None else ""
+    return bool(re.search(r"(?i)['\"]/?admin(?:/|['\"])", stmt)) or stem in {"admin", "admin.routes", "adminroutes"}
+
+
+def _cs_no_ambient_credential(path, text: str) -> bool:
+    """A whole ASP.NET app (composition root in the walk) that configures no cookie / Identity / session / Windows
+    sign-in: a forged cross-site POST carries no credential, so there is no CSRF."""
+    from .projectfacts import proves_absent, proves_fact
+    return path is not None and proves_fact(path, "cs_app_root") and \
+        proves_absent(path, ("cs_cookie_auth",), text)
+
+
+def _non_auth_cookie_name(text: str, line: int) -> bool:
+    """The flagged cookie options belong to a preference cookie (theme, language, consent) set with explicit options in
+    the same call: nothing to steal."""
+    code = _blank_comments(text, "csharp")
+    start = _line_start(code, max(1, line - 12))
+    end = _line_start(code, line + 1) if line < code.count("\n") + 1 else len(code)
+    calls = list(re.finditer(r"(?:Cookies\.Append|\.cookie|setcookie|setrawcookie|Cookie::queue|Cookie::make|\bcookie)\s*\(\s*"
+                             r"['\"]([^'\"]+)['\"]", code[start:end]))
+    if not calls:
+        return False
+    c = calls[-1]
+    stmt_end = code.find(";", start + c.start())
+    if stmt_end < 0 or stmt_end < _line_start(code, line):
+        return False  # the flagged line is not part of this cookie call
+    stmt = code[start + c.start():stmt_end]
+    return bool(re.search(r"(?i)\bfalse\b", stmt)) and bool(NON_AUTH_COOKIE_RE.match(c.group(1)))
+
+
+def _role_copied_from_stored_record(text: str, line: int) -> bool:
+    """`req.session.role = user.role` where `user` was just created / loaded through the model, not taken from the
+    request: the server-side value is copied into the session."""
+    ln = text.split("\n")[line - 1]
+    m = re.search(r"=\s*(?P<obj>\w+)\??\.(?:role|roles|isAdmin|is_admin)\b\s*;?\s*$", ln)
+    if not m or re.search(r"\breq(?:uest)?\.(?:body|query|params)\b", ln):
+        return False
+    obj = re.escape(m.group("obj"))
+    a = list(re.finditer(r"(?:const|let|var)\s+" + obj + r"\s*=\s*(?P<rhs>[^;\n]+)", _line_start_slice(text, line)))
+    if not a:
+        return False
+    rhs = a[-1].group("rhs")
+    return bool(re.search(r"\bawait\s+[\w.]+\.(?:create|findOne|findById|findUnique|findFirst|findByPk|findOneBy|"
+                          r"first|get|insert\w*|save)\s*\(|\bawait\s+db\b|\bawait\s+prisma\.", rhs)) and \
+        not re.search(r"\breq\.body\s*\)?\s*$|\(\s*req\.body\s*\)", rhs)
+
+
+def _line_start_slice(text: str, line: int) -> str:
+    return "\n".join(text.split("\n")[:line - 1])
+
+
+def _node_safe_error_text(text: str, line: int) -> bool:
+    """err.expose ? err.message : '...' (http-errors marks client-safe messages), or the 400 answer of a webhook
+    signature check (the library's fixed text)."""
+    ln = text.split("\n")[line - 1]
+    if re.search(r"\b(\w+)\.expose\s*\?\s*\1\.message\s*:", ln):
+        return True
+    if not re.search(r"status\s*\(\s*400\s*\)", ln):
+        return False
+    before = _line_start_slice(text, line)
+    t = before.rfind("try")
+    return t >= 0 and bool(re.search(r"\.(?:constructEvent|constructEventAsync|verifyHeader|verifySignature|verify)\s*\(",
+                                     before[t:])) and "catch" in before[t:]
+
+
+def _php_log_keyed_fields_only(text: str, line: int) -> bool:
+    """Log::x('...', ['email_domain' => strstr($credentials['email'], '@')]): the credential bag is only read at
+    non-secret keys; no secret-named key or variable is written."""
+    stmt = _statement_at(_blank_comments(text, "php"), line)
+    if not re.search(r"\bLog::|\blogger\(|->(?:info|notice|warning|error|debug)\s*\(", stmt):
+        return False
+    if re.search(r"\$request->(?:all|input|post|except)\s*\(\s*\)|\$_(?:POST|REQUEST)\b(?!\s*\[)", stmt):
+        return False
+    rest = re.sub(r"\$\w+\[\s*['\"](?P<k>[\w-]+)['\"]\s*\]",
+                  lambda m: "X" if not SENSITIVE_RE.search(m.group("k")) else "$secret", stmt)
+    rest = re.sub(r"\$this\s*->\s*\w+|\$\w+\s*->\s*(?:ip|id|getKey|userAgent|url|path|method)\s*\(\s*\)|"
+                  r"\$\w+\s*->\s*(?:id|email|name|uuid)\b(?!\s*\()", "X", rest)
+    if re.search(r"\$\w+", rest):
+        return False  # a whole variable / bag is logged too
+    return not re.search(r"\$\w*(?:password|passwd|secret|token|credential|cvv|card)\w*", rest, re.I) and \
+        not re.search(r"(?i)['\"](?:password|token|secret|cvv)['\"]\s*=>", rest)
+
+
 def refine(lang: str, path, text: str, findings: list[dict]) -> list[dict]:
     if lang not in MODULE or not findings:
         return findings
@@ -267,10 +397,23 @@ def refine(lang: str, path, text: str, findings: list[dict]) -> list[dict]:
             continue
         if rule in {"CERT_VALIDATION_DISABLED", "INSECURE_COOKIE"} and line and dev_gated(text, line, lang):
             continue
-        if rule == "LOG_SENSITIVE_DATA" and line and log_only_derived(text, line):
+        if rule == "LOG_SENSITIVE_DATA" and line and (log_only_derived(text, line) or
+                                                     (lang == "php" and _php_log_keyed_fields_only(text, line))):
+            continue
+        if rule == "EXCEPTION_DETAILS_IN_RESPONSE" and line and _client_message_4xx(text, line):
+            continue
+        if rule == "CSRF_MISSING" and lang == "csharp" and _cs_no_ambient_credential(path, text):
+            continue
+        if rule == "MASS_ASSIGNMENT_ROLE" and line and _role_copied_from_stored_record(text, line):
+            continue
+        if rule == "INSECURE_COOKIE" and line and _non_auth_cookie_name(text, line):
+            continue
+        if rule in {"EXCEPTION_DETAILS_IN_RESPONSE", "XSS_RAW_HTML"} and lang == "nodejs" and line and \
+                _node_safe_error_text(text, line):
             continue
         if rule == "SQL_INJ" and lang == "csharp" and f.get("severity") == "low" and "constants/locals" in str(f.get("guard")):
-            names = [n for n in re.split(r"[^\w]+", str(f.get("source") or "")) if n]
+            src_ = re.sub(r"\(built in .*$", "", str(f.get("source") or ""))  # drop "(built in X() line N)"
+            names = [n for n in re.split(r"[^\w]+", src_) if n]
             if names and all(_cs_fixed_lookup(text, n) for n in names):
                 continue
         if rule == "SQL_INJ" and lang == "php" and line:
@@ -301,6 +444,9 @@ def refine(lang: str, path, text: str, findings: list[dict]) -> list[dict]:
                 g = dict(f)
                 g["line"] = at
                 out.append(g)
+        if rule == "ENDPOINT_NO_AUTH" and f.get("severity") == "low" and line and _admin_write_route(path, text, line):
+            f = dict(f)
+            f["severity"] = "medium"  # r4: a write / delete route under an administrative path, no authentication
         out.append(f)
     return out
 
@@ -702,12 +848,58 @@ def php_controllers_guarded(path, routes_code: str, chunk: str) -> bool:
 LARAVEL_AUTH_MW_RE = re.compile(r"^(?:auth(?::[\w,]+)?|can:[\w.,:-]+|role:[\w|,.-]+)$")
 
 
+def _chain_has_auth(chain: str) -> bool:
+    """Route::middleware(['web', 'auth'])->prefix(...) chain: one exact auth / can: / role: middleware name."""
+    if not re.match(r"\s*(?:<\?php\s*)?Route\s*::", chain):
+        return False
+    for mw in re.finditer(r"->middleware\s*\(|Route\s*::\s*middleware\s*\(", chain):
+        args = chain[mw.end():]
+        depth, k = 1, 0
+        while k < len(args) and depth:
+            depth += {"(": 1, ")": -1}.get(args[k], 0)
+            k += 1
+        if any(LARAVEL_AUTH_MW_RE.match(n) for n in re.findall(r"['\"]([^'\"]+)['\"]", args[:k])):
+            return True
+    return False
+
+
+def _stmt_start(t: str, pos: int) -> int:
+    return max(t.rfind(";", 0, pos), t.rfind("{", 0, pos), t.rfind("}", 0, pos)) + 1
+
+
 def _php_routes_file_mounted_with_auth(p: Path) -> bool:
-    """A provider / bootstrap file loads exactly this route file inside Route::middleware([...]) whose list holds an
-    auth / can: / role: middleware: Route::middleware(['web', 'auth'])->prefix('admin')->group(base_path('routes/admin.php'))."""
+    """A provider / bootstrap / other route file loads exactly this route file behind auth middleware:
+    Route::middleware(['web', 'auth'])->group(base_path('routes/admin.php')), or
+    Route::middleware('auth')->group(function () { require __DIR__.'/feature.php'; })."""
     from .projectfacts import walk_allowed
     if not walk_allowed():
         return False
+    from .globallimit import project_root
+    root = project_root(p)
+    try:
+        rel = p.resolve().relative_to(root.resolve()).as_posix()
+    except (OSError, ValueError):
+        return False
+    cands = [root / "bootstrap" / "app.php"] + list((root / "app" / "Providers").glob("*.php"))[:20] + \
+        [f for f in (root / "routes").glob("*.php") if f != p][:20]
+    target = re.compile(r"(?:base_path\(\s*['\"]|__DIR__\s*\.\s*['\"]/\.\./)" + re.escape(rel) + r"['\"]")
+    for f in cands:
+        try:
+            t = _blank_comments(f.read_text(encoding="utf-8", errors="ignore"), "php")
+        except OSError:
+            continue
+        for g in re.finditer(r"->group\s*\(\s*(?P<arg>[^()]*(?:\([^()]*\))?[^()]*)\)", t):
+            if target.search(g.group("arg")) and _chain_has_auth(t[_stmt_start(t, g.start()):g.start()]):
+                return True
+        # require __DIR__.'/x.php' inside a group closure (only from a file in the same folder)
+        if f.parent.resolve() != p.parent.resolve():
+            continue
+        inc = re.compile(r"\b(?:require|include)(?:_once)?\s*\(?\s*__DIR__\s*\.\s*['\"]/" + re.escape(p.name) + r"['\"]")
+        for r_ in inc.finditer(t):
+            for g in re.finditer(r"->group\s*\(\s*function\s*\([^)]*\)\s*(?:use\s*\([^)]*\)\s*)?\{", t[:r_.start()]):
+                if _block_end(t, g.end() - 1) > r_.start() and _chain_has_auth(t[_stmt_start(t, g.start()):g.start()]):
+                    return True
+    return False
     from .globallimit import project_root
     root = project_root(p)
     try:
@@ -923,6 +1115,8 @@ def analyze(lang: str, path, text: str, findings: list[dict] | None = None) -> l
     else:
         _node_analyze(path, text, code, findings, out)
         _node_more(path, text, code, findings + out, out)
+    from . import sec_r4  # r4 detections (card data in logs, client-sent role, credential file modes, C# bulk bind)
+    sec_r4.analyze(lang, code, findings, out, _finding)
     have = {(f.get("rule"), f.get("line")) for f in findings}
     return [f for f in out if (f["rule"], f["line"]) not in have]
 

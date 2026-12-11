@@ -145,11 +145,13 @@ def test_template_raw_output():
 
 
 # ------------------------------------------------------------------ end to end (project walk)
-def test_ignored_env_file_is_quiet(tmp_path):
+def test_ignored_env_file_still_reported_low(tmp_path):
+    # owner decision (r4): every file is analyzed; a git-ignored secret is reported, at low
     found = scan(tmp_path, {".gitignore": "node_modules/\n.env\n",
-                            ".env": "DB_PASSWORD=Pr0d-Db-P4ss!2024\nJWT_SECRET=7f3c9a1e5b2d4f8a6c0e1b3d5f7a9c2e4b6d8f0a\n",
+                            ".env": "DB_PASSWORD=Pr0d-Db-P4ss!2024\nJWT_SECRET=" + "7f3c9a1e5b2d4f8a" + "6c0e1b3d5f7a9c2e4b6d8f0a\n",
                             "package.json": '{"name": "x"}'})
-    assert not [f for f in found if f["rel"] == ".env"]
+    env = [f for f in found if f["rel"] == ".env"]
+    assert env and all(f["severity"] == "low" for f in env)
 
 
 def test_committed_env_file_reports(tmp_path):
@@ -481,3 +483,83 @@ def test_cs_compute_only_on_datatable():
     other = ("public class GpoController : ControllerBase\n{\npublic IActionResult Calc(string dn)\n{\n    var r = GpoEngine.Compute(dn, site);\n    return Ok(r);\n}\n")
     assert "CODE_INJECTION" in _rules("csharp", vuln)
     assert "CODE_INJECTION" not in _rules("csharp", other)
+
+
+# ------------------------------------------------------------------ r4: trap notes + set C noise
+@pytest.mark.parametrize("lang,code,rule", [
+    ("nodejs", "function f(order){\n  console.error('payment failed', order.id, { card: order.card.number, cvc: order.card.cvc });\n}\n",
+     "LOG_SENSITIVE_DATA"),
+    ("nodejs", "router.delete('/users/:id', requireAuth, async (req, res) => {\n  if (req.body.role !== 'admin') return res.status(403).end();\n"
+               "  res.status(204).end();\n});\n", "AUTH_BYPASS_PATTERN"),
+    ("php", "<?php\nclass A { public function destroy($request, $id) {\n  if ($request->header('X-User-Role') !== 'admin') { abort(403); }\n"
+            "  User::destroy($id);\n} }\n", "AUTH_BYPASS_PATTERN"),
+    ("csharp", "public class A : ControllerBase { [HttpDelete(\"{id}\")] public IActionResult D(int id) { if (Request.Headers[\"X-Role\"] "
+               "!= \"admin\") return Forbid(); return NoContent(); } }\n", "AUTH_BYPASS_PATTERN"),
+    ("nodejs", "const fs = require('fs');\nconst tokenPath = path.join(dir, 'tokens.json');\nfs.chmodSync(tokenPath, 0o666);\n",
+     "SECRET_FILE_PERMISSIONS"),
+    ("php", "<?php\nfile_put_contents($tokenFile, json_encode($t));\nchmod($tokenFile, 0666);\n", "SECRET_FILE_PERMISSIONS"),
+    ("csharp", "public class AppDb : DbContext { public DbSet<User> Users { get; set; } }\npublic class UsersController : ControllerBase {\n"
+               "  [HttpPut(\"{id}\")]\n  public async Task<IActionResult> Update(int id, [FromBody] User user) {\n    _db.Users.Update(user);\n"
+               "    await _db.SaveChangesAsync();\n    return NoContent();\n  }\n}\n", "MASS_ASSIGNMENT_ROLE"),
+])
+def test_r4_detects(lang, code, rule):
+    assert rule in _rules(lang, code)
+
+
+@pytest.mark.parametrize("lang,code", [
+    ("nodejs", "function f(order){\n  console.error('payment failed', order.id, { last4: order.card.number.slice(-4) });\n}\n"),
+    ("nodejs", "router.delete('/users/:id', requireAuth, async (req, res) => {\n  if (req.user.role !== 'admin') return res.status(403).end();\n"
+               "  res.status(204).end();\n});\n"),
+    ("nodejs", "const fs = require('fs');\nconst tokenPath = path.join(dir, 'tokens.json');\n"
+               "fs.writeFileSync(tokenPath, JSON.stringify(tokens), { mode: 0o600 });\n"),
+    ("nodejs", "fs.chmodSync(path.join(publicDir, 'index.html'), 0o644);\n"),
+    ("csharp", "public class AppDb : DbContext { public DbSet<User> Users { get; set; } }\npublic class UsersController : ControllerBase {\n"
+               "  [HttpPut(\"{id}\")]\n  public async Task<IActionResult> Update(int id, [FromBody] UpdateUserDto dto) {\n"
+               "    var u = await _db.Users.FindAsync(id);\n    u.Name = dto.Name;\n    await _db.SaveChangesAsync();\n    return NoContent();\n  }\n}\n"),
+])
+def test_r4_clean(lang, code):
+    assert not ({"LOG_SENSITIVE_DATA", "AUTH_BYPASS_PATTERN", "SECRET_FILE_PERMISSIONS", "MASS_ASSIGNMENT_ROLE"} & _rules(lang, code))
+
+
+def test_r4_refinements():
+    role = "const user = await User.create({ email, name });\nreq.session.userId = user.id;\nreq.session.role = user.role;\n"
+    assert sec_r3._role_copied_from_stored_record(role, 3)
+    assert not sec_r3._role_copied_from_stored_record("const user = req.body;\nreq.session.role = user.role;\n", 2)
+    cookie = ("Response.Cookies.Append(\"ui-theme\", value, new CookieOptions\n{\n    HttpOnly = false,\n    Secure = false,\n});\n")
+    assert sec_r3._non_auth_cookie_name(cookie, 4)
+    assert not sec_r3._non_auth_cookie_name(cookie.replace("ui-theme", "auth"), 4)
+    assert sec_r3._node_safe_error_text("res.status(err.status ?? 500).json({ error: err.expose ? err.message : 'x' });\n", 1)
+    hook = ("try {\n  event = stripe.webhooks.constructEvent(b, sig, s);\n} catch (err) {\n"
+            "  return res.status(400).send(`Webhook Error: ${err.message}`);\n}\n")
+    assert sec_r3._node_safe_error_text(hook, 4)
+    assert not sec_r3._node_safe_error_text("try {\n  x = await db.q(a);\n} catch (err) {\n  return res.status(400).send(err.message);\n}\n", 4)
+    log = "Log::notice('Failed login', ['email_domain' => strstr($credentials['email'], '@'), 'ip' => $request->ip()]);\n"
+    assert sec_r3._php_log_keyed_fields_only(log, 1)
+    assert not sec_r3._php_log_keyed_fields_only(log.replace("['email']", "['password']"), 1)
+
+
+def test_client_message_4xx():
+    ok = ("function parse(x) { if (!x) throw new Error('quantity is required'); return x; }\n"
+          "router.post('/a', (req, res) => {\n  try {\n    parse(req.body.q);\n  } catch (err) {\n"
+          "    return res.status(400).json({ error: err.message });\n  }\n});\n")
+    assert sec_r3._client_message_4xx(ok, 6)
+    io = ok.replace("parse(req.body.q);", "await db.query(sql);")
+    assert not sec_r3._client_message_4xx(io, 6)
+    assert not sec_r3._client_message_4xx(ok.replace("status(400)", "status(500)"), 6)
+
+
+def test_cs_switch_literal_order_by():
+    t = ('var orderBy = sort switch\n{\n    "price_desc" => "Price DESC",\n    _ => "Price ASC",\n};\n')
+    assert sec_r3._cs_fixed_lookup(t, "orderBy")
+    assert not sec_r3._cs_fixed_lookup(t.replace('_ => "Price ASC"', "_ => sort"), "orderBy")
+
+
+def test_laravel_require_inside_auth_group(tmp_path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "routes").mkdir()
+    (tmp_path / "routes" / "feature.php").write_text("<?php\nRoute::post('/books/{b}/borrow', [L::class, 'store']);\n")
+    web = ("<?php\nRoute::middleware('auth')->group(function () {\n    require __DIR__.'/feature.php';\n});\n")
+    (tmp_path / "routes" / "web.php").write_text(web)
+    assert sec_r3._php_routes_file_mounted_with_auth(tmp_path / "routes" / "feature.php")
+    (tmp_path / "routes" / "web.php").write_text(web.replace("Route::middleware('auth')->", "Route::"))
+    assert not sec_r3._php_routes_file_mounted_with_auth(tmp_path / "routes" / "feature.php")

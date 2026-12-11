@@ -291,6 +291,11 @@ def _routes(root, src, code, out, path=None):
     no_comments = re.sub(r"/\*.*?\*/|//[^\n]*|#(?!\[)[^\n]*", "", code, flags=re.S)
     if AUTH_HINT_RE.search(no_comments):
         return
+    if path is not None:  # r3/r4: this routes file is loaded inside an auth middleware group elsewhere
+        from pathlib import Path as _P
+        from ...sec_r3 import _php_routes_file_mounted_with_auth
+        if _P(str(path)).parent.name == "routes" and _php_routes_file_mounted_with_auth(_P(str(path))):
+            return
     for n in iter_nodes(root):
         if n.type in {"scoped_call_expression", "member_call_expression"}:
             recv, name = call_name(n, src)

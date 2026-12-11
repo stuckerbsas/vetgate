@@ -187,8 +187,8 @@ class EnvFileTests(unittest.TestCase):
         self.assertIn((".gitignore", "ENV_GITIGNORE_GAP", "low"), got)
         self.assertNotIn((".env", "ENV_FILE_NOT_GITIGNORED", "high"), got)
         self.assertFalse(any(name == "site.pem" for name, _, _ in got))
-        # r3: a git-ignored local file never reaches the repository: its values are not reported
-        self.assertFalse(any(name == ".env" and rule == "CONFIG_HARDCODED_SECRET" for name, rule, _ in got))
+        # the ignored .env still has its secret reported, but only as low
+        self.assertIn((".env", "CONFIG_HARDCODED_SECRET", "low"), got)
         self.assertEqual(sum(1 for r in _run_cli(self.tmp)["results"] if "node_modules" in r["file"]), 0)
 
     def test_suppression(self):

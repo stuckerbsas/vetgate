@@ -141,6 +141,11 @@ FACTS: dict[str, tuple[set[str], re.Pattern]] = {
         r"\bRoute::(?:get|post|put|patch|delete|any|match|resource|apiResource|group|middleware|prefix|controller)\s*\(|"
         r"\bAppFactory::create\b|\$app\s*->\s*(?:get|post|run)\s*\(|\bnew\s+\\?(?:Illuminate\\Foundation\\)?Application\s*\(|"
         r"\bApplication::configure\s*\(|\bKernel\s*\(\s*\$_SERVER")),
+    # r4 CSRF_MISSING (C#): an ambient browser credential exists (cookie / Identity / session / Windows / OIDC sign-in)
+    "cs_cookie_auth": ({".cs", ".json", ".config"}, re.compile(
+        r"\bAddCookie\s*\(|\bAdd(?:Default)?Identity\w*\s*[<(]|\bAddIdentityCookies\b|\bAddSession\s*\(|\bUseSession\s*\(|"
+        r"\bSignInAsync\s*\(|\bCookieAuthenticationDefaults\b|\bAddMicrosoftIdentityWebApp\s*\(|\bAddOpenIdConnect\s*\(|"
+        r"\bAddNegotiate\s*\(|\bNegotiateDefaults\b|\bwindowsAuthentication\b|\bFormsAuthentication\b|\bHttpContext\.Session\b")),
 }
 # Lower-case substrings every match of the fact's regex must contain (a superset test: never hides a real match).
 PREFILTER: dict[str, tuple[str, ...]] = {
@@ -182,6 +187,8 @@ PREFILTER: dict[str, tuple[str, ...]] = {
                     "hash_equals", "pbkdf2", "passport", "signinwith", "password", "passwd", "pwd", "hash", "secret",
                     "token", "otp", "pin", "code", "ldap"),
     "php_app_root": ("route::", "appfactory", "$app", "application", "kernel"),
+    "cs_cookie_auth": ("cookie", "identity", "session", "signinasync", "openidconnect", "negotiate",
+                       "windowsauthentication", "formsauthentication"),
 }
 _cache: dict[str, dict[str, bool] | None] = {}
 _walk_allowed = True

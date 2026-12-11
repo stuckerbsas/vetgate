@@ -334,13 +334,11 @@ def analyze(path: Path, source: bytes, focuses: list[str], options: dict) -> tup
     kind = file_kind(path)
     hits = scan_text(path, text)
     ignored = False
-    if hits and "_fixture" not in path.name:
+    if any(sev != "low" for _, _, _, sev in hits) and "_fixture" not in path.name:
         from ...gitignore import git_state
         ignored = git_state(path)[0] == "ignored"
     findings = [_finding(i, secret, key, "low" if ignored else sev, ignored, kind == "docker")
                 for i, secret, key, sev in hits]
-    if ignored:  # r3: a git-ignored local file never reaches the repository; real values belong there (spec trap)
-        findings = []
     bare = path.name.replace("_fixture", "")
     from . import webconfig
     if webconfig.is_web_config(path.name):
