@@ -163,6 +163,7 @@ def is_public_page(path: Path | str, text: str) -> bool:
 
 # ------------------------------------------------------------------ per tag
 def img_issues(text: str, css: str = "") -> list[tuple[int, str, str]]:
+    text = text.replace("\r\n", "\n")
     starts = [0] + [i + 1 for i, ch in enumerate(text) if ch == "\n"]
     out = []
     picture_depth, picture_modern = 0, []
@@ -239,6 +240,7 @@ def _dev_only(text: str, pos: int) -> bool:
 
 
 def canonical_issues(text: str) -> list[tuple[int, str, str]]:
+    text = text.replace("\r\n", "\n")
     starts = [0] + [i + 1 for i, ch in enumerate(text) if ch == "\n"]
     out = []
     for m in re.finditer(r"(?i)<(link|meta)\b", text):
@@ -302,7 +304,8 @@ def project_findings(roots: list[Path], repo_files: list[tuple[Path, str, bytes]
             templates.append((f, rel_path(f, rootstrs).lstrip("/"), src.decode("utf-8", errors="ignore")))
             lang_of[str(f)] = lang
         elif lang in CODE_MODULE:
-            code.append((f, rel_path(f, rootstrs).lstrip("/"), src.decode("utf-8", errors="ignore"), lang))
+            code.append((f, rel_path(f, rootstrs).lstrip("/"), src.decode("utf-8", errors="ignore").replace("\r\n", "\n"),
+                         lang))
     css_parts, packages, walked = [], [], []
     for f in _walk(roots):
         walked.append(f)
@@ -360,6 +363,7 @@ PRIVATE_CODE_RE = re.compile(r"(?i)admin|private|staging|internal|dashboard|prev
 def code_issues(rel: str, text: str) -> list[tuple[int, str, str]]:
     """Canonical URLs built in code, X-Robots-Tag noindex headers and /robots.txt routes (.cs / .js / .ts / .php)."""
     low_rel = rel.lower()
+    text = text.replace("\r\n", "\n")
     if NONSITE_RE.search(low_rel) or len(text) > MAX_READ:
         return []
     low = text.lower()

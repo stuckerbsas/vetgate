@@ -79,6 +79,7 @@ def engine_of(path: Path) -> str:
 
 class Tpl:
     def __init__(self, path: Path, rel: str, text: str):
+        text = text.replace("\r\n", "\n")  # CRLF checkouts: same lines, simpler patterns
         self.path, self.rel, self.text = path, rel, text
         self.lrel = rel.lower()
         self.engine = engine_of(path)
@@ -273,8 +274,9 @@ class Site:
             pass
         if m:
             return None if m.group(1) == "null" else self.find(m.group(2), t, "razor")
-        if name.startswith("_") or t.head is not None:
-            return None
+        if name.startswith("_") or t.head is not None or \
+                re.search(r"/(?:components|editortemplates|displaytemplates)/", t.lrel):
+            return None  # partials / view components / templates render without the layout
         parts = t.lrel.split("/")[:-1]
         while parts:  # nearest _ViewStart.cshtml up the tree
             vs = self.by_rel.get("/".join(parts) + "/_viewstart.cshtml")
@@ -326,6 +328,21 @@ class Site:
             if lay is not None and lay is not t:
                 self.layout_of[id(t)] = lay
                 self.contrib_of[id(t)] = contrib
+        included = set()  # templates other templates pull in as partials: fragments, not pages
+        for t in self.tpls:
+            rx = TOKEN_RE.get(t.engine)
+            if rx is None or t.engine == "html" and "{%" not in t.text and "{{>" not in t.text:
+                continue
+            for m in rx.finditer(t.text):
+                g = m.groupdict()
+                ref = g.get("part") or g.get("part2") or (g.get("inc") if t.engine in {"blade", "razor"} else None)
+                if ref:
+                    inc = self.find(ref, t, t.engine if t.engine in {"razor", "blade", "ejs"} else "html")
+                    if inc is not None and inc.head is None:
+                        included.add(id(inc))
+        for t in self.tpls:
+            if id(t) in included and t.engine == "razor":
+                self.layout_of.pop(id(t), None)
         for t in self.tpls:
             root, chain = self.chain(t)
             if root is not None and root is not t:

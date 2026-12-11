@@ -1,0 +1,9 @@
+@{
+    ViewData["Title"] = "Shop";
+    ViewData["Description"] = "All our coffees.";
+}
+<h2>Shop</h2>
+@foreach (var p in Model)
+{
+    <partial name="ProductCard" model="p" />
+}

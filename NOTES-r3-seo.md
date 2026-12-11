@@ -47,8 +47,9 @@ looking at what the code does with them. Names: `kN_*` = bad case of kind N, `c*
 12. favicon: absence gated like robots/sitemap.
 
 ## Own fixtures: v1 vs r3
-125 mini-projects in `fixtures/seo_projects/` (batch 1: 81 written from the spec before coding; batch 2: 44 other
-idioms written afterwards, adversarial to the model). Scored like the benchmark (+-3 lines, any SEO_* in a clean case
+126 mini-projects in `fixtures/seo_projects/` (batch 1: 81 written from the spec before coding; batch 2: 44 other
+idioms written afterwards, adversarial to the model; +1 Razor partials / view components trap). Same score with every
+file converted to CRLF (templates are normalised). Scored like the benchmark (+-3 lines, any SEO_* in a clean case
 fails).
 
 | | bad detected | clean quiet |
@@ -56,7 +57,7 @@ fails).
 | v1 (batch 1 only) | 19/44 (several only by a stray SEO_NO_LLMS_TXT on the layout line) | 20/37 |
 | r3 batch 1 | 44/44 | 37/37 |
 | r3 batch 2 (first run) | 40/44 | 52/56 -> fixed: API-only headers, admin route header, intranet robots, tag-helper head |
-| r3 all | 68/68 | 57/57 |
+| r3 all | 68/68 | 58/58 |
 
 Caveat: I wrote both the cases and the model, so these numbers are an upper bound, not a measurement.
 
