@@ -54,7 +54,7 @@ def analyze(path: Path, source: bytes, focuses: list[str], options: dict) -> tup
         findings += webshell(source.decode("utf-8", errors="ignore"), NAME, "php-security")
     if set(focuses) & {"debug", "quality", "practices"}:
         from . import practices
-        findings += practices.analyze(root, source, focuses, options.get("thresholds"))
+        findings += practices.analyze(root, source, focuses, options.get("thresholds"), path=path)
         from ...money import analyze as money_analyze
         findings += money_analyze(source.decode("utf-8", errors="ignore"), NAME, focuses, root, source, path)
         if "debug" in focuses:

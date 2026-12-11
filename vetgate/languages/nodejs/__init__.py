@@ -58,7 +58,7 @@ def analyze(path: Path, source: bytes, focuses: list[str], options: dict) -> tup
         findings += webshell(source.decode("utf-8", errors="ignore"), NAME, "nodejs-security")
     if set(focuses) & {"debug", "quality", "practices"}:
         from . import practices, extra
-        findings += practices.analyze(root, source, focuses)
+        findings += practices.analyze(root, source, focuses, path=path)
         findings += extra.analyze_practices(root, source, focuses, options.get("thresholds"), path)
         from ...money import analyze as money_analyze
         findings += money_analyze(source.decode("utf-8", errors="ignore"), NAME, focuses, root, source, path)

@@ -1895,6 +1895,9 @@ def rule_exception_flow(node, ctx: Ctx, out):
         return
     if "error stack" not in best and _domain_error_4xx(node, None, ctx):
         return
+    from ...errdetail import detail_reads_guarded  # dev-only stack / 4xx-only message (r2-err)
+    if detail_reads_guarded(best, hscope if hscope is not None and hscope is not ctx.root else scope, ctx.src, DEV_GUARD_RE):
+        return
     out.append(_f("EXCEPTION_DETAILS_IN_RESPONSE", node, "medium" if "error stack" in best else "low",
                   source=f"{best} returned to the client", guard="internal error details in HTTP response",
                   sink="HTTP response body",
