@@ -1,4 +1,5 @@
-"""`vetgate rules split [CLAUDE.md] [--root DIR] [--write | --out DIR] ...`"""
+"""`vetgate rules split [CLAUDE.md] [--root DIR] [--write | --out DIR] ...`
+`vetgate rules usage <report.json...> [--known ids.txt]`"""
 from __future__ import annotations
 
 import argparse
@@ -27,11 +28,16 @@ def main(argv=None) -> int:
     g.add_argument("--out", help="write the slim CLAUDE.md and the rule files under this folder instead")
     s.add_argument("--force", action="store_true", help="overwrite existing rule files")
     s.add_argument("-v", "--verbose", action="store_true", help="list globs and trigger names")
+    u = sub.add_parser("usage", help="hits per rule id across vetgate JSON reports")
+    u.add_argument("reports", nargs="+", help="files written by `vetgate ... --format json`")
+    u.add_argument("--known", help="file with one rule id per line: ids with no hit are listed with 0")
     a = ap.parse_args(argv)
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except (AttributeError, ValueError):
         pass
+    if a.cmd == "usage":
+        return _usage(a)
 
     f = Path(a.file).resolve()
     if not f.is_file():
@@ -53,6 +59,21 @@ def main(argv=None) -> int:
             return 2
         for w in written:
             print(f"wrote {w}")
+    return 0
+
+
+def _usage(a) -> int:
+    from . import usage as U
+    try:
+        names, per_rule = U.count(a.reports)
+        known = []
+        if a.known:
+            known = [ln.strip() for ln in Path(a.known).read_text(encoding="utf-8").splitlines()
+                     if ln.strip() and not ln.lstrip().startswith("#")]
+    except (OSError, ValueError, KeyError) as e:
+        print(f"vetgate rules usage: {e}", file=sys.stderr)
+        return 2
+    print(U.report(names, per_rule, known))
     return 0
 
 
