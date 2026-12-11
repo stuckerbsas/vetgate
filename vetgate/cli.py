@@ -198,6 +198,8 @@ def _unreadable_note(items: list[dict], limit: int = 5) -> str:
 
 def run(args) -> tuple[dict, int]:
     from .config import apply_severity, is_excluded
+    from .crossfile import reset_budgets
+    reset_budgets()  # each scan gets its own cross-file time budget, even in a long-lived process
     cfg = load_config(args)
     focuses = list(ALL_FOCUSES) if "all" in args.focus else args.focus
     if "all" in args.focus and "deps" in args.focus:  # deps (network) only when named explicitly
