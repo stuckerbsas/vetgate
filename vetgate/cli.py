@@ -132,6 +132,35 @@ def _env_checks(args, cfg, targets, candidates, full_scan: bool, results: list[d
         by_file[fpath]["findings"].extend(kept)
 
 
+def _seo_checks(args, cfg, targets, repo_files, results: list[dict], min_sev: str) -> None:
+    from . import seo
+    from .config import apply_severity
+    pages = []
+    for f, lang, src in repo_files:
+        if lang not in {"html", "razor"}:
+            continue
+        text = src.decode("utf-8", errors="ignore")
+        rel = seo.rel_path(f, [str(t) for t in targets if t.is_dir()])
+        if seo.is_document(text) and not seo.is_email_template(rel, text) and seo.is_public_page(rel, text):
+            pages.append((f, text))
+    roots = [t for t in targets if t.is_dir()]
+    by_file = {r["file"]: r for r in results}
+    for fpath, fd in seo.project_checks(roots, pages):
+        apply_severity([fd], cfg)
+        p = Path(fpath)
+        try:
+            src = p.read_bytes()
+        except OSError:
+            src = None
+        kept = finalize(p, [fd], min_sev, src, set(args.disable))
+        if not kept:
+            continue
+        if fpath not in by_file:
+            by_file[fpath] = {"file": fpath, "language": "html", "syntax_errors": False, "findings": []}
+            results.append(by_file[fpath])
+        by_file[fpath]["findings"].extend(kept)
+
+
 def _merge_foreign(foreign: dict, results: list[dict], args, cfg, min_sev: str, langs, targets) -> None:
     """Findings the analysis of one file reported at a line of another file (callee side of a cross-file flow): they join
     that file's result, skipping files a scan would not look at and lines the file's own analysis already reports."""
@@ -204,7 +233,9 @@ def run(args) -> tuple[dict, int]:
     focuses = list(ALL_FOCUSES) if "all" in args.focus else args.focus
     if "all" in args.focus and "deps" in args.focus:  # deps (network) only when named explicitly
         focuses.append("deps")
-    bad = [f for f in focuses if f not in (*ALL_FOCUSES, "deps")]
+    if "all" in args.focus and "seo" in args.focus:  # seo is opt-in too: only when named
+        focuses.append("seo")
+    bad = [f for f in focuses if f not in (*ALL_FOCUSES, "deps", "seo")]
     if bad:
         raise ValueError(f"unknown focus: {', '.join(bad)}")
     langs = languages.all_languages() if "auto" in args.lang else [languages.get(n) for n in args.lang]
@@ -287,6 +318,10 @@ def run(args) -> tuple[dict, int]:
     # Env / secret file presence (security): every file on a full scan, only the listed files on --diff/--files-from.
     if "security" in focuses and ("auto" in args.lang or "config" in args.lang):
         _env_checks(args, cfg, targets, candidates, explicit is None, results, min_sev)
+
+    # SEO project-level checks (robots.txt, sitemap, llms.txt, favicon): full scan only, never --diff / --files-from.
+    if "seo" in focuses and explicit is None:
+        _seo_checks(args, cfg, targets, repo_files, results, min_sev)
 
     deps_info = {}
     # Manifests: DEPENDENCY_UNPINNED (security, offline); DEPENDENCY_VULNERABLE only with the opt-in deps focus.

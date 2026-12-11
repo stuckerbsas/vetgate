@@ -5,7 +5,7 @@ from ...markup import analyze as markup_analyze
 
 NAME = "html"
 EXTENSIONS = {".html", ".htm", ".vue", ".svelte"}
-FOCUSES = {"security": "html-security", "practices": "html-practices"}
+FOCUSES = {"security": "html-security", "practices": "html-practices", "seo": "html-seo"}  # seo: opt-in, not in `all`
 
 
 def is_test_file(path: Path) -> bool:
@@ -13,7 +13,11 @@ def is_test_file(path: Path) -> bool:
 
 
 def analyze(path: Path, source: bytes, focuses: list[str], options: dict) -> tuple[list[dict], bool]:
-    findings = markup_analyze(source.decode("utf-8", errors="ignore"), focuses, NAME)
+    text = source.decode("utf-8", errors="ignore")
+    findings = markup_analyze(text, focuses, NAME)
+    if "seo" in focuses:
+        from ...seo import analyze as seo_analyze
+        findings += seo_analyze(text, NAME, path, options.get("scan_roots"))
     for f in findings:
         f.setdefault("language", NAME)
     return findings, False
