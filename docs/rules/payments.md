@@ -70,6 +70,44 @@ runs.
 | WEBHOOK_REPLAY_CREDIT | a balance credited (`Balance + x`, `+=`, `increment`) in a webhook / notification / callback file with no check that the event was already applied | `already` / `processed` / `credited` checks, `X == null` on a completion field, affected-rows `== 0`, event id records, `ON CONFLICT`, `INSERT IGNORE`, unique constraints |
 | CLIENT_QUANTITY_UNBOUNDED | a quantity parsed from input (`Number(item.quantity)`, `(int) $q`) in a request handler that prices orders, with no lower-bound check | `qty < 1` / `> 0` checks, `isInteger`, `min:1`, `Range(1, ...)`, `Math.max(1, ...)` |
 
+## r3 additions (problem kinds from the payments spec)
+
+- **CLIENT_TRUSTED_PRICE, price attributes** (medium on a provider / charge / subscription call, low persisted): a
+  request field that changes what an amount is worth (`currency`, billing `interval` / `period`, minor-unit `exponent`)
+  lands next to a server price (`Currency = request.Currency` in `PaymentIntentCreateOptions`, `order.Currency =
+  dto.CurrencyCode` saved, `UpdateSubscriptionAsync(..., plan.MonthlyPrice, ..., req.Interval)`), in a checkout /
+  order / payment / billing / plan handler. Quiet when the field is compared with a server value
+  (`string.Equals(dto.Currency, product.Currency)`) or selects the price (`p.Currency == dto.Currency` inside the
+  lookup, `GetPriceAsync(dto.ProductId, dto.Currency)`). A comparison with a single literal does not count.
+- **CLIENT_TRUSTED_PRICE, request helpers (C#)**: a same-file method that an endpoint calls with request data
+  (`_pricing.CreateOrderAsync(userId, command, ct)`) is checked like the endpoint, with that parameter as request data
+  (`line.UnitPrice * line.Quantity` summed in the service).
+- **PAYMENT_WEBHOOK_UNVERIFIED** also reports what a forged event buys besides "paid", when the route / handler /
+  class names the payment (`stripe`, `payment`, `billing`...): `IsActive = true`, `status = 'active'`,
+  `credits = credits + $1`, `->increment('credit...')`, `_subscriptions.ActivateAsync(...)`, `fulfillOrder(...)`,
+  `creditWallet(...)`. A signature header tested only for presence (`ContainsKey("Stripe-Signature")`,
+  `if (!sig)`, `sig == null`) is not a check; the header passed to a verifier or compared with a computed value is.
+  The check may wrap the handler: an attribute / `[ServiceFilter(typeof(X))]` / `.AddEndpointFilter<X>()` on the
+  action or controller, Node middleware in the route slot or `router.use(x)`, and through the project walk
+  `app.use('/prefix', ..., x, router)` (also split into separate `use` statements, aliased imports) mounting this
+  file's router, or ASP.NET Core `UseMiddleware<X>` scoped by `StartsWithSegments("/prefix")` covering the route. X
+  counts when its name says signature / HMAC / verify+webhook, or its declaration verifies (HMAC + constant-time
+  compare, constructEvent...). Outside a git checkout only the names are read.
+- **CLIENT_DISCOUNT_UNBOUNDED, coupon conditions** (low): a coupon / voucher / promotion looked up by its code and its
+  value applied to an amount, in a function that never reads its validity window (expiry / start / end date, in the
+  query or on the object) and calls no validity method / scope (`isValid()`, `isRedeemableFor(...)`, `isExpired()`,
+  `->valid()`, `validateCoupon(...)`). An active flag alone is not enough; a coupon received as a parameter is not
+  judged. `$request->validate([...])` is input validation, not a coupon check.
+- **REFUND_UNBOUNDED**: a positive-only check (`amount <= 0` rejected) is no bound, and an upper bound that reads
+  only the captured total (`amount > charge.Amount`) while the function records the refund misses earlier partial
+  refunds. A local holding the remaining balance (`var maxRefund = p.Amount - p.RefundedAmount`) is a bound.
+- **CHARGE_NO_IDEMPOTENCY**: Stripe .NET through any field name (`_intents.CreateAsync(new
+  PaymentIntentCreateOptions { Confirm = true })`, `ChargeCreateOptions`). A helper / service whose caller handles
+  the idempotency key at the endpoint (same file, or a project file calling it with a key before the call) is quiet.
+- **MONEY_FLOAT (JS)**: a money value times a file constant holding a fraction (`const TAX_RATE = 0.0825`,
+  `subtotal * TAX_RATE`) or an upper-case `*_RATE` / `*_PCT` constant, unrounded. Integer cents rounded once
+  (`Math.round(subtotalCents * VAT)`) stay quiet.
+
 Suppress one line with `// vetgate-ignore: CLIENT_TRUSTED_PRICE -- reason` (`#` in PHP, `--` in SQL).
 
 ## Limits (by design: low noise first)

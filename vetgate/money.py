@@ -233,11 +233,17 @@ def money_float(code: str, m: str, lang: str) -> list[dict]:
             if is_money_name(mm.group("name")):
                 add(mm.start(), mm.group("name") + "()", "returns float")
     else:
+        # file constants holding a fraction (`const TAX_RATE = 0.0825`, `const VAT = 0.21`) are rates too
+        consts = {c.group(1) for c in re.finditer(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::\s*number\s*)?="
+                                                   r"\s*0?\.\d+\s*[;\n]", m)}
+        const_re = re.compile(r"[*]\s*(?:" + "|".join(map(re.escape, sorted(consts))) + r")\b|[*]\s*[A-Z_]*(?:RATE|PCT|"
+                              r"PERCENT\w*|RATIO|FACTOR)\b") if consts else re.compile(r"[*]\s*[A-Z_]*(?:RATE|PCT|"
+                                                                                       r"PERCENT\w*|RATIO|FACTOR)\b")
         for mm in JS_ASSIGN.finditer(m):
             name, rhs = mm.group("name"), mm.group("rhs")
             if not is_money_name(name) or ROUNDED_RE.search(rhs):
                 continue
-            if FRACTION_RE.search(rhs) or ("dollars" in _tokens(name) and re.search(r"[*/+-]", rhs)):
+            if FRACTION_RE.search(rhs) or const_re.search(rhs) or ("dollars" in _tokens(name) and re.search(r"[*/+-]", rhs)):
                 add(mm.start(), name, "computed in floating point with a fractional factor and not rounded")
     return out
 
@@ -337,6 +343,48 @@ def _wrapper_verdict(call_seg: str, meth: str, lang: str, file_m: str, fn_m: str
                 RETRY_NAME_RE.search(Path(str(path)).stem) or RETRY_NAME_RE.search(Path(str(path)).parent.name))
 
 
+def _fn_name(m: str, a: int) -> str:
+    """Name of the function whose header starts at m[a]: the identifier before the parameter list that precedes the
+    body (`[HttpPost("charge")] public async Task<X> Charge(...) {` -> Charge, not HttpPost)."""
+    brace = m.find("{", a)
+    head = m[a:brace if brace >= 0 else a + 600]
+    head = head.split("=>")[0] if "=>" in head else head
+    close = head.rfind(")")
+    if close < 0:
+        return ""
+    depth = 0
+    for k in range(close, -1, -1):
+        depth += head[k] == ")"
+        depth -= head[k] == "("
+        if depth == 0:
+            nm = re.search(r"([A-Za-z_$][\w$]*)\s*(?:<[^<>()]*>)?\s*$", head[:k])
+            name = nm.group(1) if nm else ""
+            return "" if name in {"function", "async", "post", "get", "put", "patch", "all", "use"} else name
+    return ""
+
+
+def _caller_requires_key(m: str, code: str, a: int, b: int, lang: str) -> bool:
+    """The charge runs in a helper / service whose caller handles the idempotency key at the endpoint (reads it, stores
+    it under a unique constraint, replays the stored result): a function of this file, or a project file, that calls
+    the helper by name and carries an idempotency key before the call."""
+    name = _fn_name(m, a)
+    if len(name) < 4:
+        return False
+    call = re.compile(r"(?<![\w$])" + re.escape(name) + r"\s*\(")
+    for a2, b2 in functions(m):
+        if (a2, b2) != (a, b) and call.search(m, a2, b2) and IDEMP_RE.search(code[a2:b2]):
+            return True
+    from .projectdefs import sources
+    me = str(getattr(_STATE, "path", "") or "")
+    for p, plang, t in (sources(getattr(_STATE, "path", None)) or []):
+        if plang != lang or name not in t or Path(p).resolve() == Path(me).resolve():
+            continue
+        for cm in re.finditer(r"(?:\.|->)\s*" + re.escape(name) + r"\s*\(", t):
+            if IDEMP_RE.search(t[max(0, cm.start() - 3000):cm.start()]):
+                return True
+    return False
+
+
 def charge_no_idempotency(code: str, m: str, lang: str, fns) -> list[dict]:
     code = mask(code, lang, strings=False)  # comments out, strings kept (an `Idempotency-Key` header is a string)
     out, seen = [], set()
@@ -356,6 +404,14 @@ def charge_no_idempotency(code: str, m: str, lang: str, fns) -> list[dict]:
                 if "intent" not in recv.lower() or meth.lower().startswith("confirm") or SDK_CONFIRM_RE.search(body_m):
                     end = _call_args(body_m, paren)
                     hits.append((s, body_c[s:end], f"{recv.strip()}{meth}", None))
+            elif re.match(r"(?i)(?:create|confirm)(?:Async)?$", meth):
+                # Stripe .NET through any field name (`_intents.CreateAsync(new PaymentIntentCreateOptions {...})`):
+                # the options type is the SDK marker; a PaymentIntent charges only when confirmed in the same call
+                end = _call_args(body_m, paren)
+                seg = body_m[s:end]
+                if re.search(r"\bnew\s+(?:ChargeCreateOptions|PaymentIntentConfirmOptions)\b", seg) or (
+                        re.search(r"\bnew\s+PaymentIntentCreateOptions\b", seg) and SDK_CONFIRM_RE.search(seg)):
+                    hits.append((s, body_c[s:end], f"{recv.strip()}{meth}", None))
         # an app's own helper called without a receiver: `await createCharge({ amountCents, ... })`
         for mm in BARE_CHARGE_RE.finditer(body_m):
             end = _call_args(body_m, mm.end() - 1)
@@ -372,7 +428,7 @@ def charge_no_idempotency(code: str, m: str, lang: str, fns) -> list[dict]:
         # `?string $idempotencyKey = null` in the signature is an optional parameter, not a key set to null
         body_start = body_m.find("{")
         null_m = next((x for x in IDEMP_NULL_RE.finditer(body_c) if x.start() > body_start), None)
-        has_key = bool(IDEMP_RE.search(body_c)) and not null_m
+        has_key = bool(IDEMP_RE.search(body_c)) and not null_m or (not null_m and _caller_requires_key(m, code, a, b, lang))
         for pos, seg, what, wrapper in hits:
             if has_key:
                 continue
@@ -630,6 +686,72 @@ def client_discount_unbounded(code: str, m: str, lang: str, fns) -> list[dict]:
     return out
 
 
+# ------------------------------------------------------------------ CLIENT_DISCOUNT_UNBOUNDED: coupon conditions (K5)
+
+COUPON_VAR_RE = re.compile(r"(?i)(?<![\w$.>])(\$?[A-Za-z_]\w*(?:coupon|voucher|promo|promotion|discount_?code)\w*|"
+                           r"\$?(?:coupon|voucher|promo|promotion)\w*)\s*(?::\s*[\w<>?|\[\] ]+)?=(?![=>])")
+COUPON_LOOKUP_RE = re.compile(r"(?i)\b(?:find\w*|first\w*|where\w*|get\w*|single\w*|query|lookup\w*|search\w*|"
+                              r"fetch\w*|load\w*|select)\s*\(")
+COUPON_VALUE_RE = re.compile(r"(?i)percent|value|amount|discount|off|rate|cents|reduction")
+# evidence that the promotion's own conditions are read: the validity window, an active / status flag, or a model
+# method / scope / validator that checks them
+COUPON_WINDOW_RE = re.compile(r"(?i)expir|valid_?(?:until|to|from|through|thru)|(?:starts?|ends?|begins?)_?(?:at|on|date|"
+                              r"s_?at)|(?:start|end)_?(?:date|time)|not_?(?:before|after)|until|date_?(?:from|to)|"
+                              r"is_?valid\w*\s*\(|isRedeemable|redeemable\w*\s*\(|canBeUsed|can_?be_?used|"
+                              r"canApply|can_?apply|isApplicable|applicable\w*\s*\(|is_?usable|isExpired|is_?expired|"
+                              r"->(?:valid|active|current|available|usable)\s*\(|\.(?:valid|active|current|available|"
+                              r"usable)\s*\(\s*\)|(?:validate|check|ensure|assert|verify)\w*(?:coupon|voucher|promo|promotion|discount|code)\w*\s*\(|"
+                              r"(?:coupon|voucher|promo|promotion)\w*\s*(?:\.|->)\s*(?:validate|check|ensure|assert)\w*\s*\(|"
+                              r"assert\w*(?:valid|usable|redeemable)\w*\s*\(|"
+                              r"ensure\w*(?:valid|usable|redeemable)\w*\s*\(")
+
+
+def coupon_unchecked(code: str, m: str, lang: str, fns) -> list[dict]:
+    """A coupon / voucher / promotion looked up by its code and its value applied to an amount, in a function that
+    never reads the promotion's validity window (expiry / start date) nor calls a validity method / scope on it:
+    expired or not-yet-started codes keep discounting. A coupon handed in as a parameter (loaded and checked by the
+    caller) is not judged."""
+    cs = mask(code, lang, strings=False)  # strings kept: `where('expires_at', '>', now())`
+    out = []
+    for a, b in fns:
+        fn_m, fn_c = m[a:b], cs[a:b]
+        for vm in COUPON_VAR_RE.finditer(fn_m):
+            cv = vm.group(1)
+            rhs = fn_c[vm.end():fn_c.find(";", vm.end()) if ";" in fn_c[vm.end():] else len(fn_c)][:400]
+            if not COUPON_LOOKUP_RE.search(rhs) or not re.search(r"(?i)code", rhs):
+                continue
+            if "(" not in rhs or re.match(r"\s*['\"]", rhs):
+                continue
+            applied = None
+            acc = re.compile(r"(?<![\w$])" + re.escape(cv) + r"\s*(?:\?\.|!\.|\.|->|\?->)\s*(\w+)|(?<![\w$])" +
+                             re.escape(cv) + r"\s*\[\s*['\"](\w+)['\"]\s*\]")
+            for am in acc.finditer(fn_m, vm.end()):
+                fld = am.group(1) or am.group(2)
+                if not COUPON_VALUE_RE.search(fld) or re.search(r"(?i)min|max|limit|code|id$|type", fld):
+                    continue
+                ls = fn_m.rfind("\n", 0, am.start()) + 1
+                le = fn_m.find("\n", am.end())
+                line = fn_m[ls:le if le >= 0 else len(fn_m)]
+                if re.search(r"[*/]|[^=!<>]-|\+(?!\+)|\bmin\s*\(|Math\.|round|=\s*$", line) or \
+                        re.search(r"(?i)discount\w*['\"]?\s*(?:=>|:|=(?![=>]))", line) or "?" in line:
+                    applied = am
+                    break
+            if applied is None:
+                continue
+            if COUPON_WINDOW_RE.search(fn_c):
+                continue
+            out.append(_f("CLIENT_DISCOUNT_UNBOUNDED", line_at(code, a + applied.start()), lang,
+                          source=f"{cv} looked up by the code from the request",
+                          guard="promotion validity (expiry / start date, active, minimum, eligibility) never checked",
+                          sink="discount applied to the order / cart total",
+                          reason="Expired, disabled or ineligible codes keep giving money away, and a leaked code "
+                                 "cannot be revoked. Check active, starts_at <= now < expires_at, usage limit, minimum "
+                                 "subtotal and eligibility (in the query or a model method) before computing the "
+                                 "discount.", conf=0.45))
+            break
+    return out
+
+
 # ------------------------------------------------------------------ entry point
 
 # ------------------------------------------------------------------ BALANCE_LOST_UPDATE (ORM / object form)
@@ -810,6 +932,36 @@ def _bounded_in_helper(m: str, lang: str, before: str, v: str) -> bool:
     return False
 
 
+REFUND_STATE_TOKENS = {"refunded", "refunds", "remaining", "refundable", "available", "balance", "left", "net",
+                       "outstanding", "remainder"}
+
+
+def _captured_only_bound(fn: str, vr: str) -> str:
+    """Every upper bound on the refund amount reads the payment's total alone (`amount > charge.Amount`) while the
+    function records the refund (a refunded accumulator / refund row): repeated partial refunds drain past the total.
+    A lower bound (`amount <= 0`) alone is no bound either."""
+    plain = fn.replace("=>", "  ").replace("->", "..")
+    uppers = []
+    for um in re.finditer(rf"{vr}\s*(>=?)(?!=)\s*([^;)|&\n]+)|([\w$.\[\]()]+(?:\s*-\s*[\w$.\[\]()]+)?)\s*(<=?)\s*{vr}\b", plain):
+        other = um.group(2) if um.group(1) else um.group(3)
+        if other and not re.fullmatch(r"\s*-?\d[\d._]*[mMdDfFlL]?\s*", other):
+            uppers.append(other)
+    if re.search(rf"\b(?:min|Math\.min|Math\.Min|clamp)\s*\([^;]*{vr}|\bmax\s*:|'max:|\.max\s*\(|refundable\w*\s*(?:<|>)|"
+                 rf"LessThanOrEqual", plain):
+        return ""
+    if not uppers:
+        return "lower" if re.search(rf"{vr}\s*(?:<=?|>=?)(?!=)\s*0|\b0m?\s*(?:<=?|>=?)\s*{vr}", plain) else ""
+    resolved = []
+    for o in uppers:  # one hop: `var maxRefund = p.Amount - p.RefundedAmount; if (amount > maxRefund)`
+        o = o.strip().rstrip(")")
+        am = re.search(rf"(?<![\w$.]){re.escape(o)}\s*=(?![=>])\s*([^;\n]+)", plain) if re.fullmatch(r"\$?\w+", o) else None
+        resolved.append(o + " " + (am.group(1) if am else ""))
+    if any("-" in o or _tokens(o) & REFUND_STATE_TOKENS for o in resolved):
+        return ""
+    return "captured" if (re.search(r"(?i)refunded\w*\s*(?:\+=|=)|Refunds?\s*\.\s*(?:Add|create|insert)|refunds?\s*(?:\.|->)\s*"
+                          r"(?:add|create|insert)|refund_?records?|RefundRecord", fn)) else ""
+
+
 def refund_unbounded(code: str, m: str, lang: str, fns) -> list[dict]:
     out = []
     for a, b in fns:
@@ -830,8 +982,20 @@ def refund_unbounded(code: str, m: str, lang: str, fns) -> list[dict]:
                 bounded = re.search(rf"{vr}\s*(?:>|>=|<|<=)(?!=)|(?:>|>=|<|<=)\s*{vr}\b|\b(?:min|max|Math\.min|"
                                     rf"Math\.Min|clamp)\s*\([^;]*{vr}|\bmax\s*:|'max:|\.max\s*\(|"
                                     rf"refundable\w*\s*(?:<|>)|LessThanOrEqual", fn)
-                if bounded or _bounded_in_helper(m, lang, fn[:mm.start()], v):
+                captured_only = bounded and _captured_only_bound(fn, vr)
+                if (bounded and not captured_only) or _bounded_in_helper(m, lang, fn[:mm.start()], v):
                     continue
+                if captured_only:
+                    out.append(_f("REFUND_UNBOUNDED", line_at(code, a + mm.start()), lang,
+                                  source=f"refund amount {v} from the request",
+                                  guard="bounded by the captured amount only: earlier refunds not subtracted"
+                                        if captured_only == "captured" else
+                                        "only checked to be positive: no bound by captured - already refunded",
+                                  sink="refund call to the gateway / ledger",
+                                  reason="Each partial refund passes the check on its own, so repeated refunds pay out "
+                                         "more than was captured. Compare with captured - already refunded, inside the "
+                                         "same lock / transaction as the refund record.", conf=0.45))
+                    break
                 out.append(_f("REFUND_UNBOUNDED", line_at(code, a + mm.start()), lang,
                               source=f"refund amount {v} from the request",
                               guard="not compared with the captured amount minus earlier refunds",
@@ -1098,6 +1262,11 @@ def refunded_increment_unbounded(code: str, m: str, lang: str, fns) -> list[dict
             plain = re.sub(r"<[\w\s,?\[\]]*>", lambda x: " " * len(x.group(0)), plain)  # generics
             if any(not re.search(r"(?:<|>)=?\s*0\b", c.group(0)) for c in REFUND_CMP_RE.finditer(plain)):
                 break
+            # the remaining balance in a local first: `var left = p.Amount - p.RefundedAmount; if (x > left)`
+            if any(re.search(rf"(?<![\w$.]){re.escape(lm.group(1))}\b\s*(?:<=|>=|<|>)|(?:<=|>=|<|>)\s*"
+                             rf"{re.escape(lm.group(1))}\b", plain)
+                   for lm in re.finditer(r"(?i)(\$?\w+)\s*=(?![=>])[^;\n]*-[^;\n]*refund", plain)):
+                break
             out.append(_f("REFUND_UNBOUNDED", line_at(code, a + mm.start()), lang,
                           source=f"refunded total {mm.group('c')} increased",
                           guard="no check that refunded + amount stays within the captured amount",
@@ -1200,6 +1369,7 @@ def _analyze(code: str, lang: str) -> list[dict]:
     out += paid_calls(code, m, lang, fns)
     out += balance_lost_update(code, lang)
     out += client_discount_unbounded(code, m, lang, fns)
+    out += coupon_unchecked(code, m, lang, fns)
     out += balance_object_update(code, m, lang, fns)
     out += paid_per_request(code, m, lang)
     out += money_parse_float(code, m, lang)

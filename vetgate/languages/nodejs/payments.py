@@ -148,4 +148,4 @@ def analyze(root, src: bytes, path=None) -> list[dict]:
         from .imports import declared as declared_packages
         dec = declared_packages(Path(path).resolve().parent)
         declared = dec[0] if dec else None
-    return analyze_units(us, file_text, MODULE) + web_units(us, file_text, "nodejs", MODULE, declared, path)
+    return analyze_units(us, file_text, MODULE, path) + web_units(us, file_text, "nodejs", MODULE, declared, path)
