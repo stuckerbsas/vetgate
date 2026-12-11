@@ -1,0 +1,12 @@
+<%- include('partials/head') %>
+<main>
+  <h1>Gear for every trail</h1>
+  <p>Tents, packs and boots tested on real routes.</p>
+  <% products.forEach(function (p) { %>
+    <div class="card">
+      <img src="/img/products/<%= p.slug %>.jpg" alt="<%= p.name %>">
+      <h2><%= p.name %></h2>
+    </div>
+  <% }) %>
+</main>
+<%- include('partials/footer') %>

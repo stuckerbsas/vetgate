@@ -4,7 +4,7 @@ from pathlib import Path
 from ...markup import analyze as markup_analyze
 
 NAME = "html"
-EXTENSIONS = {".html", ".htm", ".vue", ".svelte"}
+EXTENSIONS = {".html", ".htm", ".vue", ".svelte", ".ejs"}  # .ejs: seo only
 FOCUSES = {"security": "html-security", "practices": "html-practices", "seo": "html-seo"}  # seo: opt-in, not in `all`
 
 
@@ -14,10 +14,10 @@ def is_test_file(path: Path) -> bool:
 
 def analyze(path: Path, source: bytes, focuses: list[str], options: dict) -> tuple[list[dict], bool]:
     text = source.decode("utf-8", errors="ignore")
-    findings = markup_analyze(text, focuses, NAME)
+    findings = markup_analyze(text, focuses, NAME) if path.suffix.lower() != ".ejs" else []
     if "seo" in focuses:
         from ...seo import analyze as seo_analyze
-        findings += seo_analyze(text, NAME, path, options.get("scan_roots"))
+        findings += seo_analyze(text, NAME, path, options.get("scan_roots"), options.get("seo_project", False))
     for f in findings:
         f.setdefault("language", NAME)
     return findings, False

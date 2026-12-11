@@ -1,0 +1,10 @@
+{
+  "name": "tiny-tooltip",
+  "version": "1.2.0",
+  "type": "module",
+  "main": "./dist/tiny-tooltip.umd.cjs",
+  "module": "./dist/tiny-tooltip.js",
+  "exports": {".": {"import": "./dist/tiny-tooltip.js", "require": "./dist/tiny-tooltip.umd.cjs"}},
+  "files": ["dist"],
+  "devDependencies": {"vite": "^5.4.0"}
+}

@@ -41,12 +41,20 @@ def scan(root: Path, focus: str) -> dict:
 
 
 class ProjectChecks(unittest.TestCase):
-    def test_bare_site_reports_every_missing_file(self):
+    def test_bare_site_is_not_judged_on_missing_files(self):
+        # r3: no robots.txt and no sitemap at all -> the host / CDN may serve them; nothing to point at
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             page = write(root, "public/index.html", PAGE)
+            self.assertEqual(seo.project_checks([root], [(page, PAGE)]), [])
+
+    def test_curated_site_reports_the_missing_pieces(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            page = write(root, "public/index.html", PAGE)
+            write(root, "public/sitemap.xml", "<urlset></urlset>")
             out = seo.project_checks([root], [(page, PAGE)])
-            self.assertEqual(rules(out), ["SEO_NO_FAVICON", "SEO_NO_LLMS_TXT", "SEO_NO_ROBOTS_TXT", "SEO_NO_SITEMAP"])
+            self.assertEqual(rules(out), ["SEO_NO_FAVICON", "SEO_NO_ROBOTS_TXT"])
             self.assertTrue(all(p == str(page) and fd["line"] == 3 for p, fd in out))
 
     def test_complete_site_is_quiet(self):
@@ -63,7 +71,7 @@ class ProjectChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             page = write(root, "wwwroot/index.html", PAGE)
-            robots = write(root, "wwwroot/robots.txt", "# staging\nUser-agent: *\nDisallow: /\n")
+            robots = write(root, "wwwroot/robots.txt", "# crawl rules\nUser-agent: *\nDisallow: /\n")
             out = seo.project_checks([root], [(page, PAGE)])
             hit = [(p, fd) for p, fd in out if fd["rule"] == "SEO_ROBOTS_BLOCKS_ALL"]
             self.assertEqual([(p, fd["line"]) for p, fd in hit], [(str(robots), 3)])
@@ -82,7 +90,7 @@ class ProjectChecks(unittest.TestCase):
             page = write(root, "views/layout.html", PAGE.replace("</head>", '<link rel="icon" href="/i.svg"></head>'))
             write(root, "src/routes.js", "app.get('/robots.txt', robots);\napp.get('/sitemap.xml', sitemap);\n")
             out = rules(seo.project_checks([root], [(page, page.read_text(encoding="utf-8"))]))
-            self.assertEqual(out, ["SEO_NO_LLMS_TXT"])
+            self.assertEqual(out, [])  # SEO_NO_LLMS_TXT is opt-in since r3 (VETGATE_SEO_LLMS=1)
 
     def test_no_html_document_no_project_findings(self):
         with tempfile.TemporaryDirectory() as d:
@@ -98,7 +106,7 @@ class OptIn(unittest.TestCase):
             self.assertEqual(seo_rules(scan(root, "all")), set())
             got = seo_rules(scan(root, "seo"))
             self.assertIn("SEO_NO_LANG", got)
-            self.assertIn("SEO_NO_ROBOTS_TXT", got)
+            self.assertNotIn("SEO_NO_ROBOTS_TXT", got)  # r3: absence rules only on a curated site
 
     def test_site_folder_gate(self):
         bare = PAGE.replace('  <meta name="description" content="A shop.">\n', "")

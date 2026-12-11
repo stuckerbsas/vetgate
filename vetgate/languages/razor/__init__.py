@@ -75,7 +75,7 @@ def analyze(path: Path, source: bytes, focuses: list[str], options: dict) -> tup
     findings = markup_analyze(text, focuses, NAME)
     if "seo" in focuses:
         from ...seo import analyze as seo_analyze
-        findings += seo_analyze(text, NAME, path, options.get("scan_roots"))
+        findings += seo_analyze(text, NAME, path, options.get("scan_roots"), options.get("seo_project", False))
     if "security" not in focuses:
         return findings, False
     line_starts = [0] + [i + 1 for i, ch in enumerate(text) if ch == "\n"]

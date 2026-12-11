@@ -1,0 +1,11 @@
+@model Contoso.Web.Models.PostViewModel
+@{
+    ViewData["Title"] = Model.Title;
+}
+@section Head {
+    <meta name="description" content="@Model.Summary" />
+    <meta property="og:type" content="article" />
+    <meta property="og:title" content="@Model.Title" />
+    <meta property="og:image" content="@Model.CoverUrl" />
+}
+<article><h1>@Model.Title</h1>@Html.Raw(Model.BodyHtml)</article>

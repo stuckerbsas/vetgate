@@ -1,0 +1,10 @@
+@model Contoso.Web.Models.PostViewModel
+@{
+    ViewData["Title"] = Model.Title;
+    ViewData["Description"] = Model.Summary;
+}
+<article>
+    <h1>@Model.Title</h1>
+    <p class="byline">@Model.Author, @Model.Published.ToString("d")</p>
+    @Html.Raw(Model.BodyHtml)
+</article>

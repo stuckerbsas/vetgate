@@ -135,17 +135,9 @@ def _env_checks(args, cfg, targets, candidates, full_scan: bool, results: list[d
 def _seo_checks(args, cfg, targets, repo_files, results: list[dict], min_sev: str) -> None:
     from . import seo
     from .config import apply_severity
-    pages = []
-    for f, lang, src in repo_files:
-        if lang not in {"html", "razor"}:
-            continue
-        text = src.decode("utf-8", errors="ignore")
-        rel = seo.rel_path(f, [str(t) for t in targets if t.is_dir()])
-        if seo.is_document(text) and not seo.is_email_template(rel, text) and seo.is_public_page(rel, text):
-            pages.append((f, text))
     roots = [t for t in targets if t.is_dir()]
     by_file = {r["file"]: r for r in results}
-    for fpath, fd in seo.project_checks(roots, pages):
+    for fpath, fd in seo.project_findings(roots, repo_files):
         apply_severity([fd], cfg)
         p = Path(fpath)
         try:
@@ -248,6 +240,8 @@ def run(args) -> tuple[dict, int]:
     t0 = time.perf_counter()
     targets = [Path(t) for t in args.targets]
     options["scan_roots"] = [str(t.resolve()) for t in targets if t.is_dir()]  # where a pack may look for sibling project files
+    if "seo" in focuses and not (args.files_from or args.diff is not None):
+        options["seo_project"] = True  # templates are judged together (layouts + views) in _seo_checks
     from . import core, gitignore
     core.reset_skipped()
     gitignore.trust_roots(targets)  # git runs only in the repositories that hold the targets

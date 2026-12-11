@@ -1,0 +1,12 @@
+@model HomeViewModel
+@{
+    ViewData["Title"] = "Home";
+}
+@if (Model.Campaign != null)
+{
+    <h1>@Model.Campaign.Headline</h1>
+}
+else
+{
+    <h1>Fresh coffee, every week</h1>
+}
