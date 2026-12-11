@@ -1,5 +1,5 @@
 """More csharp-practices rules (low): STRING_CONCAT_IN_LOOP, DISPOSABLE_NOT_DISPOSED, COUNT_INSTEAD_OF_ANY,
-GC_COLLECT, FIRE_AND_FORGET_TASK, DEV_EXCEPTION_PAGE_UNGUARDED."""
+GC_COLLECT, FIRE_AND_FORGET_TASK, DEV_EXCEPTION_PAGE_UNGUARDED, EXCEPTION_HANDLER_AFTER_ENDPOINTS."""
 import re
 
 from .common import enclosing, invocation_name, iter_nodes, line_of, make_finding, node_text
@@ -169,8 +169,60 @@ def _factory_made_disposable(declarator, src: bytes) -> bool:
     return False
 
 
-def analyze_more(root, src: bytes) -> list[dict]:
+# endpoint mapping that closes the pipeline description, and the exception-handling middleware that belongs before it
+ENDPOINT_MAP_RE = re.compile(r"^(?:MapControllers|MapControllerRoute|MapDefaultControllerRoute|MapRazorPages|MapGet|"
+                             r"MapPost|MapPut|MapDelete|MapPatch|MapMethods|MapGroup|MapHub|MapBlazorHub|MapGrpcService|"
+                             r"MapFallback\w*|UseEndpoints)$")
+ERROR_MW_NAME_RE = re.compile(r"(?i)exception|error|problem")
+
+
+def _exception_middleware(n, recv_name: tuple[str, str], src: bytes) -> str | None:
+    """`app.UseExceptionHandler(..)`, `app.UseDeveloperExceptionPage()`, `app.UseMiddleware<ErrorMiddleware>()`,
+    `app.UseGlobalErrorHandler()`: the label to report, or None."""
+    _, name = recv_name
+    if name in {"UseExceptionHandler", "UseDeveloperExceptionPage"}:
+        return name
+    if name == "UseMiddleware":
+        m = re.search(r"UseMiddleware\s*<\s*([\w.]+)\s*>", node_text(n, src))
+        return f"UseMiddleware<{m.group(1)}>" if m and ERROR_MW_NAME_RE.search(m.group(1).split(".")[-1]) else None
+    if name.startswith("Use") and re.search(r"(?:Exception|Error)\w*(?:Handl|Middleware|Handling)", name):
+        return name
+    return None
+
+
+def _exception_handler_after_endpoints(root, src: bytes) -> list[dict]:
+    """EXCEPTION_HANDLER_AFTER_ENDPOINTS: in one method / top-level program, the exception-handling middleware is
+    registered on the same app after its endpoints were mapped. Middleware wraps only what is registered after it,
+    so everything registered before (routing, auth, and on Startup / UseEndpoints pipelines the endpoints themselves)
+    runs outside it."""
     out: list[dict] = []
+    first_map: dict[tuple[int, str], int] = {}
+    calls = [n for n in iter_nodes(root) if n.type == "invocation_expression"]
+    calls.sort(key=lambda n: n.start_byte)
+    for n in calls:
+        rn = invocation_name(n, src)
+        recv = rn[0].split(".")[0].split("(")[0].strip()
+        if not recv:
+            continue
+        scope = enclosing(n, {"method_declaration", "local_function_statement", "compilation_unit", "constructor_declaration"})
+        key = (scope.id if scope is not None else 0, recv)
+        if ENDPOINT_MAP_RE.match(rn[1]):
+            first_map.setdefault(key, line_of(n))
+            continue
+        label = _exception_middleware(n, rn, src)
+        if label and key in first_map:
+            out.append(make_finding(
+                "EXCEPTION_HANDLER_AFTER_ENDPOINTS", line_of(n),
+                source=f"{recv}.{label} registered after endpoints mapped at line {first_map[key]}",
+                guard="exception middleware placed late in the pipeline",
+                sink="unhandled exceptions (default error response / crash of the request)",
+                reason="Middleware only wraps what is registered after it: exceptions from earlier middleware (and, "
+                       "with UseEndpoints / Startup, the endpoints) bypass it. Register the exception handler first."))
+    return out
+
+
+def analyze_more(root, src: bytes) -> list[dict]:
+    out: list[dict] = _exception_handler_after_endpoints(root, src)
     string_locals_cache: dict[int, set[str]] = {}
     for n in iter_nodes(root):
         t = n.type
@@ -241,6 +293,19 @@ def analyze_more(root, src: bytes) -> list[dict]:
                         reason=("Exceptions vanish and work is killed on shutdown; await it or use a hosted "
                                 "service / background queue."),
                     ))
+            elif name == "UseSetting" and _detailed_errors_setting(n, src):
+                # r3-err: UseSetting(WebHostDefaults.DetailedErrorsKey, "true") renders exception details like the
+                # developer page
+                cond = enclosing(n, {"if_statement"})
+                if cond is None or not re.search(r"IsDevelopment|IsEnvironment", node_text(
+                        cond.child_by_field_name("condition") or cond, src)):
+                    out.append(make_finding(
+                        "DEV_EXCEPTION_PAGE_UNGUARDED", line_of(n),
+                        source="UseSetting(DetailedErrorsKey, \"true\")", guard="detailed errors on in every environment",
+                        sink="error pages in production",
+                        reason="Detailed errors show exception messages and stack traces to anyone; enable them only "
+                               "under env.IsDevelopment() (or via appsettings.Development.json).",
+                    ))
             elif name == "UseDeveloperExceptionPage":
                 cond = enclosing(n, {"if_statement"})
                 if cond is None or "IsDevelopment" not in node_text(cond.child_by_field_name("condition") or cond, src):
@@ -251,3 +316,9 @@ def analyze_more(root, src: bytes) -> list[dict]:
                         reason="The developer page shows stack traces, source and config to anyone in production.",
                     ))
     return out
+
+
+def _detailed_errors_setting(n, src: bytes) -> bool:
+    """UseSetting(WebHostDefaults.DetailedErrorsKey, "true") / UseSetting("detailedErrors", "true")."""
+    txt = re.sub(r"\s+", "", node_text(n, src))
+    return bool(re.search(r"UseSetting\((?:WebHostDefaults\.DetailedErrorsKey|\"detailedErrors\"),\"true\"\)", txt, re.I))

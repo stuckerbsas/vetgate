@@ -4,10 +4,15 @@ DEBUG_CONSOLE_OUTPUT  var_dump / print_r / var_export (without return=true) / dd
 EMPTY_CATCH_BLOCK     catch (...) { } with no statement and no comment
 ERROR_SUPPRESSED_CALL @mail(...) / @file_put_contents(...) as a bare statement: the failure is hidden and the result
                       that would report it is thrown away (cleanup calls such as @unlink / @mkdir are quiet)
+DEBUG_ERROR_DETAILS_ENABLED  error details shown to every visitor: Laravel config/app.php `'debug' => true` as a literal
+                      (not env('APP_DEBUG')), or ini_set('display_errors', '1') outside any condition
 SELF_RECURSION        a function or method that calls itself
 OVERLONG_METHOD       own body over overlong_method_lines (default 80) lines; branch density is HIGH_COMPLEXITY
 """
+import re
+
 from ...core import make_finding
+from ...errdetail import parse_only_try
 from ...thresholds import get as threshold
 from .common import CALL_TYPES, FUNCTION_LIKE, call_args, call_name, enclosing, iter_nodes, line_of, node_text
 
@@ -44,7 +49,39 @@ def _self_call(fn, src: bytes):
     return None
 
 
-def analyze(root, src: bytes, focuses: list[str], thresholds: dict | None = None) -> list[dict]:
+_TRUE_RE = re.compile(r"(?i)^(?:true|1|['\"](?:1|on|true|stdout)['\"])$|"
+                      # r3-err: read from the environment but defaulting to on: env('APP_DEBUG', true)
+                      r"^(?:\(bool\)\s*)?env\(\s*['\"]APP_DEBUG['\"]\s*,\s*(?:true|1|['\"](?:1|true|on)['\"])\s*\)$")
+
+
+def _debug_error_details(n, src: bytes, path) -> dict | None:
+    """DEBUG_ERROR_DETAILS_ENABLED (r2-err)."""
+    if n.type == "array_element_initializer" and path is not None and \
+            re.search(r"(?:^|/)config/app\.php$", path.as_posix()):
+        kids = [c for c in n.named_children]
+        if len(kids) == 2 and kids[0].type in {"string", "encapsed_string"} and \
+                node_text(kids[0], src).strip("'\"") == "debug" and _TRUE_RE.match(node_text(kids[1], src).strip()) and \
+                enclosing(n, {"array_creation_expression"}) is not None and \
+                enclosing(enclosing(n, {"array_creation_expression"}), {"array_creation_expression"}) is None:
+            return _f("DEBUG_ERROR_DETAILS_ENABLED", n, "php-practices", source="config/app.php 'debug' => true",
+                      guard="debug mode hard-coded on instead of env('APP_DEBUG', false)",
+                      sink="error pages with stack traces, queries and environment",
+                      reason="With debug on, every unhandled exception renders the full trace, SQL and config to the "
+                             "visitor in production. Use 'debug' => (bool) env('APP_DEBUG', false).")
+    if n.type == "function_call_expression" and call_name(n, src)[1].lower().lstrip("\\") == "ini_set":
+        args = call_args(n)
+        if len(args) == 2 and node_text(args[0], src).strip("'\"").lower() == "display_errors" and \
+                _TRUE_RE.match(node_text(args[1], src).strip()) and \
+                enclosing(n, {"if_statement", "switch_statement", "conditional_expression"}) is None:
+            return _f("DEBUG_ERROR_DETAILS_ENABLED", n, "php-practices", source="ini_set('display_errors', on)",
+                      guard="PHP errors printed into the response, unconditionally",
+                      sink="error messages with paths, queries and stack traces",
+                      reason="display_errors belongs off in production: log errors instead (log_errors=On) and "
+                             "enable display only behind a development check.")
+    return None
+
+
+def analyze(root, src: bytes, focuses: list[str], thresholds: dict | None = None, path=None) -> list[dict]:
     max_lines = threshold(thresholds, "overlong_method_lines")
     out: list[dict] = []
     for n in iter_nodes(root):
@@ -58,6 +95,10 @@ def analyze(root, src: bytes, focuses: list[str], thresholds: dict | None = None
                               guard="debug dump instead of a logger", sink="HTTP response / stdout",
                               reason="Leftover dumps leak internal data to users and break responses; remove them "
                                      "or use a PSR-3 logger."))
+        if "practices" in focuses and t in {"array_element_initializer", "function_call_expression"}:
+            dbg = _debug_error_details(n, src, path)
+            if dbg is not None:
+                out.append(dbg)
         if "quality" not in focuses:
             continue
         if t == "error_suppression_expression" and n.parent is not None and n.parent.type == "expression_statement":
@@ -72,8 +113,11 @@ def analyze(root, src: bytes, focuses: list[str], thresholds: dict | None = None
                                      "(=== false) and log or throw."))
         if t == "catch_clause":
             body = n.child_by_field_name("body")
-            if body is not None and not body.named_children:
-                out.append(_f("EMPTY_CATCH_BLOCK", n, "php-quality", source="catch { }",
+            if body is not None and (not body.named_children or all(
+                    c.type == "return_statement" and not c.named_children for c in body.named_children) and
+                    not parse_only_try(n, src)):
+                out.append(_f("EMPTY_CATCH_BLOCK", n, "php-quality",
+                              source="catch { }" if not body.named_children else "catch { return; }",
                               guard="exception swallowed silently", sink="error handling",
                               reason="Swallowed exceptions hide failures; log, rethrow, or comment why it is safe."))
         elif t in {"function_definition", "method_declaration"}:

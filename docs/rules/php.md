@@ -196,7 +196,7 @@ are not.
 
 ## Debug / quality (low)
 
-`DEBUG_CONSOLE_OUTPUT` (`var_dump`, `print_r`/`var_export` without `true`, `dd`, `dump`), `EMPTY_CATCH_BLOCK`, `ERROR_SUPPRESSED_CALL` (`@mail(...)`, `@file_put_contents(...)`, `@curl_exec(...)` as a bare statement: failure hidden and result discarded; cleanup calls such as `@unlink` are quiet),
+`DEBUG_CONSOLE_OUTPUT` (`var_dump`, `print_r`/`var_export` without `true`, `dd`, `dump`), `EMPTY_CATCH_BLOCK` (also a body of only `return;`, unless the try only parses / decodes), `DEBUG_ERROR_DETAILS_ENABLED` (Laravel `config/app.php` `'debug' => true` as a literal, `ini_set('display_errors', '1')` outside any condition), `ERROR_SUPPRESSED_CALL` (`@mail(...)`, `@file_put_contents(...)`, `@curl_exec(...)` as a bare statement: failure hidden and result discarded; cleanup calls such as `@unlink` are quiet),
 `SECURITY_BYPASS_TODO` (TODO/FIXME/HACK/XXX comments about auth, validation, csrf, tls, tokens...), `TEST_STUB_LEAK`
 (credential-named variables, array keys, properties or constants set to placeholders like `changeme`, `dummy`, `test`),
 `SELF_RECURSION`, `OVERLONG_METHOD` (`overlong_method_lines`, 80 lines; line count only), `OVERLONG_FILE`
@@ -211,3 +211,18 @@ defaults in `vetgate/thresholds.py`. The repo-level helper checks (`DUPLICATE_HE
   `md5($salt . $password)` legacy scheme, a nonce-protected admin `include WP_PLUGIN_DIR . '/' . $plugin`, and one
   JSONP callback echo whose validation is in another file (known cross-file limit).
 - digininja/DVWA (intentionally vulnerable): SQL_INJ, CMD_INJ, PATH_TRAVERSAL, OPEN_REDIRECT, WEAK_CRYPTO, INSECURE_COOKIE found.
+
+### Error-handling flow (r3-err, `vetgate/errflow.py`, all low, focus practices)
+
+| Rule | What |
+|---|---|
+| `FINALLY_OVERRIDES_EXCEPTION` | `return` (Node, PHP) / `throw` in a finally block while an exception can be in flight (no catch, or a catch that rethrows); a throw caught by a try nested in the finally is quiet |
+| `CATCH_REPORTS_SUCCESS` | also: a broad catch with no rethrow that answers exactly what the success path answers (`Ok()` / `Ok()`, `true` / `true`, same 2xx payload, same `with('success')`); quiet for duplicate / conflict catches, a reason comment, or a failure written elsewhere in the catch |
+| `WORKER_LOOP_UNCAUGHT_EXCEPTION` | endless or stop-flag loop (`while (true)`, `for (;;)`, `while (!token.IsCancellationRequested)`) with awaited (C#, Node) / called (PHP) work, no try/catch inside and no break / return |
+| `CATCH_RETRIES_FOREVER` | endless loop whose try leaves on success and whose catch neither throws, breaks, waits nor counts attempts |
+| `CATCH_ALL_AS_CLIENT_ERROR` | broad catch around a data / remote call answered 400 / 404 / 409 / 410 / 422 with no type test and no rethrow (parse-only try blocks quiet) |
+| `RESOURCE_LEAK_ON_ERROR` | transaction begun with no rollback anywhere in the function (pg `BEGIN`, unmanaged Sequelize / knex / mongoose transaction, `beginTransaction()`, ADO.NET `BeginTransaction` without using); lock / semaphore released outside finally (`WaitAsync` / `Release`, `Monitor.Enter`, `acquire` / `release`, `flock`); C# connection / stream closed explicitly outside finally / using; PHP `fopen` closed outside finally with a method call in between |
+| `UNHANDLED_MISSING_RECORD` | lookup keyed by request data whose missing row becomes a 500: C# `.First` / `.Single(Async)` in an action / `Map*` lambda outside try; Node `await X.findById / findOne / findByPk / findUnique / findFirst(..)` then `x.prop` before a null check; Laravel `::find` / `->first()` then `$x->prop` before a null check |
+| `EXCEPTION_WRAPPED_WITHOUT_INNER` | catch that throws `new X(..)` without `$e` as previous and never logs `$e`; HTTP / validation translations quiet |
+| `DEBUG_ERROR_DETAILS_ENABLED` | also `'debug' => env('APP_DEBUG', true)` (environment read, but on by default) |
+| `EXCEPTION_DETAILS_IN_RESPONSE` | quiet when every exception-method read in the catch is under a debug check and only the payload is sent outside it |

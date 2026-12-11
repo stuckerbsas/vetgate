@@ -62,7 +62,7 @@ SQL_INJ severity: `high` only when the SQL text can carry outside input: HTTP re
 | Rule | Flags |
 |---|---|
 | `ASYNC_NO_TRY_CATCH` | async entry points without a local try/catch or explicit throw: controller actions (`[Http*]`, or public non-static methods of a class named / derived from `*Controller` or marked `[ApiController]`, not `[NonAction]` / overrides), Azure Functions (`[Function]`), minimal-API handlers (`app.Map*` block lambdas and method groups), `override ExecuteAsync` (hosted services) and event handlers (`(object sender, *EventArgs e)`, `x.Event += async (s, e) => { }`). Ordinary async methods are not reported: their caller can handle the exception. Actions and minimal-API handlers are not reported when the project has a global exception handler (`UseExceptionHandler`, `IExceptionHandler`, ProblemDetails, exception filters, `*Exception*` middleware; full scans only), or when the scanned tree holds no host to register one in (no `WebApplication.CreateBuilder` / `CreateDefaultBuilder` / `UseStartup` / `Configure(IApplicationBuilder)`: a class library or a slice of an app) |
-| `EMPTY_CATCH_BLOCK` | `catch { }` with no statement and no explaining comment |
+| `EMPTY_CATCH_BLOCK` | `catch { }` with no statement and no explaining comment, or only `return;` (cancellation catches and parse-only try blocks excepted) |
 | `OVERLONG_METHOD` | body over `overlong_method_lines` (80) lines; line count only |
 | `OVERLONG_FILE` | file over `overlong_file_lines` (500) lines |
 | `SELF_RECURSION` | a method that calls itself |
@@ -88,6 +88,7 @@ Defaults: `vetgate/thresholds.py`, override in `.vetgate.toml` `[thresholds]`. T
 | `GC_COLLECT` | `GC.Collect()` |
 | `FIRE_AND_FORGET_TASK` | `Task.Run(...)` as a statement or `_ = Task.Run(...)` |
 | `DEV_EXCEPTION_PAGE_UNGUARDED` | `UseDeveloperExceptionPage()` outside `if (env.IsDevelopment())` |
+| `EXCEPTION_HANDLER_AFTER_ENDPOINTS` | `UseExceptionHandler` / `UseDeveloperExceptionPage` / `UseMiddleware<*Error*/*Exception*>` registered on the same app after `MapControllers` / `Map*` / `UseEndpoints` in the same method: middleware registered earlier runs outside it |
 
 ## Razor views (`.cshtml`, `.razor`) and WebForms pages (`.aspx`, `.ascx`, `.master`)
 
@@ -156,3 +157,19 @@ Defaults: `vetgate/thresholds.py`, override in `.vetgate.toml` `[thresholds]`. T
 - Secret and randomness rules are name based (variable and member names), and the default-`Secure` cookie finding is
   only raised for options that arrive from another function.
 
+### Error-handling flow (r3-err, `vetgate/errflow.py`, all low, focus practices)
+
+| Rule | What |
+|---|---|
+| `FINALLY_OVERRIDES_EXCEPTION` | `return` (Node, PHP) / `throw` in a finally block while an exception can be in flight (no catch, or a catch that rethrows); a throw caught by a try nested in the finally is quiet |
+| `CATCH_REPORTS_SUCCESS` | also: a broad catch with no rethrow that answers exactly what the success path answers (`Ok()` / `Ok()`, `true` / `true`, same 2xx payload, same `with('success')`); quiet for duplicate / conflict catches, a reason comment, or a failure written elsewhere in the catch |
+| `WORKER_LOOP_UNCAUGHT_EXCEPTION` | endless or stop-flag loop (`while (true)`, `for (;;)`, `while (!token.IsCancellationRequested)`) with awaited (C#, Node) / called (PHP) work, no try/catch inside and no break / return |
+| `CATCH_RETRIES_FOREVER` | endless loop whose try leaves on success and whose catch neither throws, breaks, waits nor counts attempts |
+| `CATCH_ALL_AS_CLIENT_ERROR` | broad catch around a data / remote call answered 400 / 404 / 409 / 410 / 422 with no type test and no rethrow (parse-only try blocks quiet) |
+| `RESOURCE_LEAK_ON_ERROR` | transaction begun with no rollback anywhere in the function (pg `BEGIN`, unmanaged Sequelize / knex / mongoose transaction, `beginTransaction()`, ADO.NET `BeginTransaction` without using); lock / semaphore released outside finally (`WaitAsync` / `Release`, `Monitor.Enter`, `acquire` / `release`, `flock`); C# connection / stream closed explicitly outside finally / using; PHP `fopen` closed outside finally with a method call in between |
+| `UNHANDLED_MISSING_RECORD` | lookup keyed by request data whose missing row becomes a 500: C# `.First` / `.Single(Async)` in an action / `Map*` lambda outside try; Node `await X.findById / findOne / findByPk / findUnique / findFirst(..)` then `x.prop` before a null check; Laravel `::find` / `->first()` then `$x->prop` before a null check |
+| `TASK_EXCEPTION_UNOBSERVED` | `_ = FooAsync(..)` with no ContinueWith; quiet when the same-file callee is one body-wide try/catch (Task.Run stays FIRE_AND_FORGET_TASK) |
+| `CANCELLATION_CATCH_UNGUARDED` | `catch (OperationCanceledException / TaskCanceledException)` with no `when (..IsCancellationRequested / RequestAborted)` and no check in the body, answered with an HTTP result; catch-all answered with 499 |
+| `EXCEPTION_WRAPPED_WITHOUT_INNER` | catch that throws `new X(..)` without the caught exception as an argument and never logs it; HTTP / validation / argument / not-found translations quiet |
+| `ASYNC_VOID` | also `async void` event handlers with an await (other than Task.Delay / Yield) outside any try/catch; qualified `*EventArgs` types count as event handlers |
+| `DEV_EXCEPTION_PAGE_UNGUARDED` | also `UseSetting(WebHostDefaults.DetailedErrorsKey, "true")` outside an IsDevelopment check |

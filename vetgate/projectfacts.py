@@ -64,6 +64,10 @@ FACTS: dict[str, tuple[set[str], re.Pattern]] = {
     "js_async_errors": ({".js", ".mjs", ".cjs", ".ts", ".json"}, re.compile(
         r"express-async-errors|express-promise-router|@awaitjs/express|"
         r"\"express\"\s*:\s*\"(?:\^|~|>=?\s*)?5[.\"]")),
+    # r3-err: handlers wrapped where they are mounted (another file than the controller that defines them).
+    "js_async_wrapper": ({".js", ".mjs", ".cjs", ".ts"}, re.compile(
+        r"\b(?:asyncHandler|catchAsync|wrapAsync|asyncWrap\w*|asyncMiddleware|catchErrors|tryCatch|"
+        r"withAsyncErrors)\s*\(|\.catch\(\s*next\s*\)|\.catch\(\s*\(?\s*\w+\s*\)?\s*=>\s*next\s*\(")),
     # Express 4 (or older) pinned in a package.json: the only setup where a rejected async handler is lost.
     "js_express4": ({".json"}, re.compile(r"\"express\"\s*:\s*\"(?:\^|~|>=?\s*|=\s*)?v?[1-4](?:[.\"x*]|$)")),
     # Access policy for ENDPOINT_NO_AUTH. ASP.NET Core sets it at the composition root (Program.cs / Startup.cs):
@@ -109,6 +113,7 @@ PREFILTER: dict[str, tuple[str, ...]] = {
                      "iapplicationbuilder"),
     "js_async_errors": ("express",),
     "js_express4": ("express",),
+    "js_async_wrapper": ("async", "catch"),
     "cs_global_authz": ("fallbackpolicy", "requireauthorization", "authorizefilter"),
     "cs_app_root": ("webapplication", "usestartup", "configurewebhost", "iapplicationbuilder",
                     "configurefunctionsworkerdefaults", "functionsapplication", "createdefaultbuilder", "hostbuilder",

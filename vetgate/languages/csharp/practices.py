@@ -20,6 +20,25 @@ def _is_async(method, src: bytes) -> bool:
     return bool(re.search(r"\basync\b", header))
 
 
+def _await_outside_try(method) -> bool:
+    """Some await in the method body (not in a nested lambda) is outside the body of a try that has a catch."""
+    body = method.child_by_field_name("body")
+    if body is None:
+        return False
+    stack = list(body.children)
+    while stack:
+        x = stack.pop()
+        if x.type in {"lambda_expression", "anonymous_method_expression", "local_function_statement"}:
+            continue
+        if x.type == "try_statement" and any(c.type == "catch_clause" for c in x.children):
+            continue  # its catch clauses / finally are not searched: a rare await there is accepted
+        if x.type == "await_expression" and not re.match(rb"await\s+Task\s*\.\s*(?:Delay|Yield)\s*\(",
+                                                          x.text or b""):
+            return True  # Task.Delay / Task.Yield cannot fault (cancellation aside)
+        stack.extend(x.children)
+    return False
+
+
 def _enclosing_method(node):
     return enclosing(node, {"method_declaration", "local_function_statement", "lambda_expression"})
 
@@ -33,7 +52,8 @@ def analyze(root, src: bytes, code: str, **_) -> list[dict]:
             if ret is not None and node_text(ret, src) == "void" and _is_async(n, src):
                 params = n.child_by_field_name("parameters")
                 ptxt = node_text(params, src) if params is not None else ""
-                if not re.search(r"object\??\s+\w+\s*,\s*\w*EventArgs", ptxt):
+                # r3-err: qualified EventArgs types (System.Timers.ElapsedEventArgs) are event handlers too
+                if not re.search(r"object\??\s+\w+\s*,\s*[\w.]*EventArgs", ptxt):
                     name = n.child_by_field_name("name")
                     out.append(make_finding(
                         "ASYNC_VOID", line_of(n),
@@ -42,6 +62,18 @@ def analyze(root, src: bytes, code: str, **_) -> list[dict]:
                         sink="unobserved exception path",
                         reason=("Exceptions from async void cannot be awaited or caught by the caller and crash the "
                                 "process; return Task instead."),
+                    ))
+                elif _await_outside_try(n):
+                    # r3-err: an event handler must be async void, so it has to catch its own failures
+                    name = n.child_by_field_name("name")
+                    out.append(make_finding(
+                        "ASYNC_VOID", line_of(n),
+                        source=f"async void event handler '{node_text(name, src) if name else '?'}'",
+                        guard="await outside any try/catch in an async void event handler",
+                        sink="unobserved exception path",
+                        reason=("An exception escaping an async void handler is rethrown on the synchronization "
+                                "context / thread pool and terminates the process. Wrap the handler body in "
+                                "try/catch and log."),
                     ))
         elif t == "member_access_expression" and n.parent is not None and n.parent.type != "invocation_expression":
             # r1-err: `_repo.GetAsync(id).Result` blocks like .Wait() (a property, so not an invocation)

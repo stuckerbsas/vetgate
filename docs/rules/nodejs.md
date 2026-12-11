@@ -45,8 +45,27 @@ server-generated multer location) is not request data, directly or through a hel
 | SELF_RECURSION | low | a function that calls itself (stack overflow on deep input) |
 | OVERLONG_METHOD, OVERLONG_FILE | low | quality: own body over 80 lines (line count only; nested functions and JSX components excluded), file over 500 lines |
 | DEEP_NESTING, HIGH_COMPLEXITY | low | quality: nesting over 4 levels, cyclomatic complexity over 15 ([performance.md](performance.md); defaults in `vetgate/thresholds.py`) |
-| DEBUG_CONSOLE_OUTPUT, SECURITY_BYPASS_TODO, EMPTY_CATCH_BLOCK, SYNC_IO_IN_HANDLER, PROMISE_WITHOUT_CATCH, PROCESS_EXIT_IN_HANDLER, DEPRECATED_BUFFER_CTOR, ASYNC_PROMISE_EXECUTOR, ASYNC_FOREACH (`forEach(async ...)` with an await), FLOATING_PROMISE (a call to a function this file proves async, or a parameter typed `=> Promise<T>`, left as a bare statement in an async function: no await / return / void / .catch) | low | debug / quality / practices |
+| DEBUG_CONSOLE_OUTPUT, SECURITY_BYPASS_TODO, EMPTY_CATCH_BLOCK, SYNC_IO_IN_HANDLER, PROMISE_WITHOUT_CATCH, PROCESS_EXIT_IN_HANDLER, DEPRECATED_BUFFER_CTOR, ASYNC_PROMISE_EXECUTOR, ASYNC_FOREACH (`forEach(async ...)` with an await), FLOATING_PROMISE (a call to a function this file, or the project file it is imported from, proves async, or a parameter typed `=> Promise<T>`, left as a bare statement in an async function: no await / return / void / .catch), ERROR_MIDDLEWARE_ARITY (error handler declared `(err, req, res)`: Express needs four parameters), ERROR_MIDDLEWARE_BEFORE_ROUTES (four-parameter error handler mounted before later routes of the same app / router), ERROR_CALLBACK_IGNORED (error-first callback uses its result but never reads err), CLIENT_RELEASE_SKIPPED_ON_ERROR (`await pool.connect()` client released only outside finally / catch); EMPTY_CATCH_BLOCK also takes a body of only `return;` (not when the try only parses, e.g. `JSON.parse`) | low | debug / quality / practices |
 
 Markup rules run on `.html .htm .vue .svelte`, `.jsx/.tsx` and Razor `.cshtml/.razor`.
 Skipped: `.min.js`, `.d.ts`, bundles and files with lines over 3000 characters. Below a scanned directory, vendored
 folders are skipped too: `wwwroot/lib`, `wwwroot/lib_npm`, `lib/packages`, `vendor`, `third_party`, `thirdparty`.
+
+### Error-handling flow (r3-err, `vetgate/errflow.py`, all low, focus practices)
+
+| Rule | What |
+|---|---|
+| `FINALLY_OVERRIDES_EXCEPTION` | `return` (Node, PHP) / `throw` in a finally block while an exception can be in flight (no catch, or a catch that rethrows); a throw caught by a try nested in the finally is quiet |
+| `CATCH_REPORTS_SUCCESS` | also: a broad catch with no rethrow that answers exactly what the success path answers (`Ok()` / `Ok()`, `true` / `true`, same 2xx payload, same `with('success')`); quiet for duplicate / conflict catches, a reason comment, or a failure written elsewhere in the catch |
+| `WORKER_LOOP_UNCAUGHT_EXCEPTION` | endless or stop-flag loop (`while (true)`, `for (;;)`, `while (!token.IsCancellationRequested)`) with awaited (C#, Node) / called (PHP) work, no try/catch inside and no break / return |
+| `CATCH_RETRIES_FOREVER` | endless loop whose try leaves on success and whose catch neither throws, breaks, waits nor counts attempts |
+| `CATCH_ALL_AS_CLIENT_ERROR` | broad catch around a data / remote call answered 400 / 404 / 409 / 410 / 422 with no type test and no rethrow (parse-only try blocks quiet) |
+| `RESOURCE_LEAK_ON_ERROR` | transaction begun with no rollback anywhere in the function (pg `BEGIN`, unmanaged Sequelize / knex / mongoose transaction, `beginTransaction()`, ADO.NET `BeginTransaction` without using); lock / semaphore released outside finally (`WaitAsync` / `Release`, `Monitor.Enter`, `acquire` / `release`, `flock`); C# connection / stream closed explicitly outside finally / using; PHP `fopen` closed outside finally with a method call in between |
+| `UNHANDLED_MISSING_RECORD` | lookup keyed by request data whose missing row becomes a 500: C# `.First` / `.Single(Async)` in an action / `Map*` lambda outside try; Node `await X.findById / findOne / findByPk / findUnique / findFirst(..)` then `x.prop` before a null check; Laravel `::find` / `->first()` then `$x->prop` before a null check |
+| `SETTLED_REJECTIONS_IGNORED` | `Promise.allSettled(..)` dropped, or its result used without `.status` / `.reason` (returned / passed on whole is quiet) |
+| `CATCH_LEAVES_REQUEST_HANGING` | catch in a `(req, res)` handler that does not use res / next and does not rethrow, the try responds, nothing responds after it |
+| `PROMISE_REJECTION_SWALLOWED` | `.catch(() => {})` / `.catch(noop)` in server code with no reason comment on or above the line |
+| `TIMER_UNHANDLED_REJECTION` | `setInterval` / cron `schedule` / `CronJob` with an async callback whose await is outside any try/catch |
+| `CANCELLATION_CATCH_UNGUARDED` | catch answered with 499 with no abort / error-type check |
+| `DEBUG_ERROR_DETAILS_ENABLED` | `app.use(errorhandler())` (the `errorhandler` package) not under a NODE_ENV / development check |
+| `ASYNC_NO_TRY_CATCH` | also `async (req, res)` handlers defined in a controller module, when the project pins Express 4 and no file loads an async-error patch or wraps handlers (`asyncHandler(..)`, `.catch(next)`) |

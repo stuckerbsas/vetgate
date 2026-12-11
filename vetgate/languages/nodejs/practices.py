@@ -140,9 +140,23 @@ def _promise_names(root, src: bytes) -> set[str]:
     return out
 
 
-def analyze(root, src: bytes, focuses: list[str], **_) -> list[dict]:
+def _parse_only(catch, src: bytes) -> bool:
+    from ...errdetail import parse_only_try
+    return parse_only_try(catch, src)
+
+
+def _only_bare_returns(body) -> bool:
+    """A catch body that is nothing but `return;`: the error is dropped exactly as in an empty catch."""
+    stmts = [c for c in body.named_children]
+    return bool(stmts) and all(c.type == "return_statement" and not c.named_children for c in stmts)
+
+
+def analyze(root, src: bytes, focuses: list[str], path=None, **_) -> list[dict]:
     out: list[dict] = []
     promise_names = None
+    if "practices" in focuses:
+        from . import errmw
+        out += errmw.analyze(root, src, path)
     for n in iter_nodes(root):
         t = n.type
         if "quality" in focuses and t in FUNCTION_LIKE:
@@ -178,6 +192,8 @@ def analyze(root, src: bytes, focuses: list[str], **_) -> list[dict]:
                 if n.parent is not None and n.parent.type == "expression_statement" and _in_async_fn(n, src):
                     if promise_names is None:
                         promise_names = _promise_names(root, src)
+                        from .errmw import imported_promise_names
+                        promise_names |= imported_promise_names(root, src, path)
                     fnode = n.child_by_field_name("function")
                     if recv in {"", "this"} and name in promise_names and fnode is not None and \
                             fnode.type != "await_expression":  # TS reads `await f<T>(x)` as a call on the await
@@ -206,8 +222,10 @@ def analyze(root, src: bytes, focuses: list[str], **_) -> list[dict]:
                                   reason="Errors thrown inside an async executor are not turned into rejections; the promise may never settle."))
         elif t == "catch_clause" and "quality" in focuses:
             body = n.child_by_field_name("body")
-            if body is not None and not [c for c in body.children if c.is_named]:
-                out.append(_f("EMPTY_CATCH_BLOCK", n, "nodejs-quality", source="catch { }",
+            if body is not None and (not [c for c in body.children if c.is_named] or _only_bare_returns(body) and
+                                     not _parse_only(n, src)):
+                out.append(_f("EMPTY_CATCH_BLOCK", n, "nodejs-quality",
+                              source="catch { }" if not body.named_children else "catch { return; }",
                               guard="error swallowed with no logging, rethrow or comment", sink="error handling",
                               reason="Swallowed errors hide failures; log, rethrow, or add a comment saying why ignoring is safe."))
         elif t == "comment" and "debug" in focuses:

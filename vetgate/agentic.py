@@ -783,6 +783,10 @@ def analyze(root, src: bytes, lang: str, path: Path, focuses: list[str], is_test
             out += _catch_returns_null(root, src, masked, lang, modules["quality"])
         if "practices" in focuses:
             out += _gate_bypass(root, src, comments, strings, lang, modules["practices"], path, is_test, diff)
+            from . import errflow  # r3-err: error-handling flow rules (finally, retries, leaks, cancellation, ...)
+            seen = {(f["rule"], f["line"]) for f in out}
+            out += [f for f in errflow.analyze(root, src, masked, comments, lang, path, modules["practices"])
+                    if (f["rule"], f["line"]) not in seen]
     except RecursionError:  # pragma: no cover - pathological input
         return out
     return out

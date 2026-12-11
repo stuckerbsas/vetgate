@@ -328,4 +328,35 @@ def analyze_practices(root, src: bytes, focuses: list[str], thresholds: dict | N
                               sink="Express error handling",
                               reason="In Express 4 a rejected await is an unhandled rejection: the request hangs or "
                                      "the process crashes. Wrap in try/catch, use asyncHandler, or upgrade to Express 5."))
+        # r3-err: the same handler defined in a controller module (`exports.create = async (req, res) => ..`,
+        # `async function show(req, res)`) and mounted elsewhere. Quiet unless the project pins Express 4 and no file
+        # of it loads an async-error patch or wraps handlers (asyncHandler(..), fn(..).catch(next)).
+        elif not async_safe and (p is None or p.type != "arguments") and \
+                node_text(n, src).lstrip().startswith("async") and _req_res_params(n, src):
+            inner = [c for c in iter_nodes(body) if c.type in {"await_expression", "try_statement"}]
+            if any(c.type == "await_expression" for c in inner) and not any(c.type == "try_statement" for c in inner):
+                from ...projectfacts import proves_fact
+                if proves_fact(path, "js_express4") and not proves_fact(path, "js_async_errors") and \
+                        not _has_project_fact(path, "js_async_wrapper"):
+                    out.append(_f("ASYNC_NO_TRY_CATCH", n, "low", "nodejs-quality", source="async (req, res) handler",
+                                  guard="await with no try/catch; Express 4 and no async error wrapper in the project",
+                                  sink="Express error handling",
+                                  reason="In Express 4 a rejected await is an unhandled rejection: the request hangs "
+                                         "or the process crashes. Wrap in try/catch, use asyncHandler, or upgrade to "
+                                         "Express 5."))
     return out
+
+
+def _req_res_params(fn, src: bytes) -> bool:
+    ps = fn.child_by_field_name("parameters")
+    if ps is None:
+        return False
+    names = [node_text(c.child_by_field_name("pattern") or c, src).strip() for c in ps.named_children
+             if c.type != "comment"]
+    return 2 <= len(names) <= 3 and names[0] in {"req", "request"} and names[1] in {"res", "response"}
+
+
+def _has_project_fact(path, fact: str) -> bool:
+    """has_fact with the bias of a silencing fact: unknown (no walk) counts as present."""
+    from ...projectfacts import has_fact
+    return has_fact(path, fact)

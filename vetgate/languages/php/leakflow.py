@@ -281,6 +281,19 @@ def _whole_body_read(desc: str) -> bool:
     return bool(m) and m.group(1).lower() in BODY_METHODS | {"input", "get", "query"}
 
 
+def _exception_reads_guarded(n, src) -> bool:
+    """r3-err: the detail is copied into the payload only under a debug check (`if (config('app.debug'))
+    $body['debug'] = $e->getMessage();`) and the payload is sent outside it: every exception-method read in the
+    enclosing catch sits under a debug guard."""
+    c = enclosing(n, {"catch_clause"})
+    body = c.child_by_field_name("body") if c is not None else None
+    if body is None:
+        return False
+    reads = [m for m in iter_nodes(body) if m.type in {"member_call_expression", "nullsafe_member_call_expression"}
+             and call_name(m, src)[1].lower() in EXC_METHODS]
+    return bool(reads) and all(_under_debug_guard(m, src) for m in reads)
+
+
 def _under_debug_guard(n, src) -> bool:
     p = n.parent
     while p is not None and p.type not in FUNCTION_LIKE:
@@ -371,7 +384,7 @@ def _exception_sinks(root, src, out):
             if not comp:
                 continue
             descs = [f[0] for f in comp.values()]
-            if _under_debug_guard(n, src):
+            if _under_debug_guard(n, src) or _exception_reads_guarded(n, src):
                 continue
             deep = [d for d in descs if EXC_DEEP_RE.search(d)]
             if not deep and _domain_exception_4xx(n, src):

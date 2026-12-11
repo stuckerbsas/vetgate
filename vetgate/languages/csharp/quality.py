@@ -19,6 +19,11 @@ EVENT_ARGS_RE = re.compile(r"object\??\s+\w+\s*,\s*[\w.]*EventArgs\b")
 CONTROLLER_ATTRS = {"ApiController", "ApiControllerAttribute", "Controller", "ControllerAttribute"}
 
 
+
+def _parse_only(catch, src: bytes) -> bool:
+    from ...errdetail import parse_only_try
+    return parse_only_try(catch, src)
+
 def _map_groups(root, src: bytes) -> set[str]:
     """Method groups passed to app.Map*(route, Handler) (minimal-API endpoints declared as methods)."""
     out = set()
@@ -159,11 +164,16 @@ def analyze(root, src: bytes, code: str, thresholds: dict | None = None, path=No
             if body is None:
                 continue
             inner = [c for c in body.children if c.is_named]
-            if not inner:
-                decl = next((c for c in n.children if c.type == "catch_declaration"), None)
+            decl = next((c for c in n.children if c.type == "catch_declaration"), None)
+            # `catch { return; }` drops the exception exactly like an empty catch (r2-err); a cancellation catch that
+            # just stops is the normal shutdown path
+            bare_return = bool(inner) and all(c.type == "return_statement" and not c.named_children for c in inner) and \
+                not (decl is not None and re.search(r"Cancel", node_text(decl, src))) and \
+                not any(c.type == "catch_filter_clause" for c in n.children) and not _parse_only(n, src)
+            if not inner or bare_return:
                 out.append(make_finding(
                     "EMPTY_CATCH_BLOCK", line_of(n),
-                    source=f"catch {node_text(decl, src) if decl is not None else '(all)'}",
+                    source=f"catch {node_text(decl, src) if decl is not None else '(all)'}" + (" { return; }" if inner else ""),
                     guard="exception swallowed: no logging, rethrow or recovery (and no explaining comment)",
                     sink="error handling",
                     reason=("Silently swallowed exceptions hide failures and leave state half-updated; log, "
