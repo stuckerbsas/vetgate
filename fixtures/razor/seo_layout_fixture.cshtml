@@ -1,0 +1,21 @@
+@* FIXTURE-RULES: SEO_NO_TITLE, SEO_NO_META_DESCRIPTION, SEO_NO_VIEWPORT, SEO_NO_LANG, SEO_NO_OPENGRAPH, SEO_IMG_LEGACY_FORMAT, SEO_IMG_NO_SIZE, SEO_MULTIPLE_H1 *@
+<!DOCTYPE html>
+<html> @* EXPECT: SEO_NO_LANG *@
+<head>
+    <meta charset="utf-8" />
+    <title>@ViewData["Title"] - Portal</title>
+    @await RenderSectionAsync("Meta", required: false)
+</head>
+<body>
+    <img src="@Url.Content("~/img/logo.png")" alt="Logo" width="100" height="30" />
+    @if (Model.IsHome)
+    {
+        <h1>Welcome</h1>
+    }
+    else
+    {
+        <h1>@Model.Title</h1>
+    }
+    @RenderBody()
+</body>
+</html>

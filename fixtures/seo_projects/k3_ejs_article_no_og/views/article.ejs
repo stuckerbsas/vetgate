@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title><%= post.title %> | Trailhead Journal</title>
+  <meta name="description" content="<%= post.summary %>">
+  <link rel="canonical" href="https://www.trailhead-outfitters.com/journal/<%= post.slug %>">
+</head>
+<body>
+  <article>
+    <h1><%= post.title %></h1>
+    <%- post.html %>
+  </article>
+</body>
+</html>

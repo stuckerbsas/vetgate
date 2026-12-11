@@ -1,0 +1,12 @@
+@model LoginViewModel
+@{
+    ViewData["Title"] = "Sign in";
+}
+@section Head {
+    <meta name="robots" content="noindex" />
+}
+<h1>Sign in</h1>
+<form asp-action="Login" method="post">
+    <input asp-for="Email" />
+    <input asp-for="Password" />
+</form>

@@ -23,8 +23,8 @@ from vetgate import languages
 from vetgate.core import IGNORED_DIRS, WHY_FIELDS, finalize
 
 HERE = Path(__file__).parent
-RULES_RE = re.compile(r"FIXTURE-RULES:\s*([A-Z_,\s]+)")
-EXPECT_RE = re.compile(r"EXPECT:\s*([A-Z_]+(?:\s*,\s*[A-Z_]+)*)")
+RULES_RE = re.compile(r"FIXTURE-RULES:\s*([A-Z0-9_,\s]+)")
+EXPECT_RE = re.compile(r"EXPECT:\s*([A-Z0-9_]+(?:\s*,\s*[A-Z0-9_]+)*)")
 LOCAL_CONFIG = HERE / "vetgate.local.json"  # gitignored: {"fp_targets": ["C:/path/to/real/codebase"]}
 
 

@@ -10,6 +10,7 @@ FOCUSES = {
     "quality": "php-quality",
     "practices": "php-practices",
     "performance": "php-performance",
+    "seo": "php-seo",  # opt-in, not in `all`: Blade views only
 }
 TEST_RE = re.compile(r"(?i)(?:^|/)(?:tests?|spec)/|Test\.php$|_test\.php$|\.test\.php$")
 
@@ -28,6 +29,10 @@ def analyze(path: Path, source: bytes, focuses: list[str], options: dict) -> tup
             findings += analyze_blade(source.decode("utf-8", errors="ignore"))
             from .hardening import analyze_blade as blade_hardening
             findings += blade_hardening(source.decode("utf-8", errors="ignore"))
+        if "seo" in focuses:
+            from ...seo import analyze as seo_analyze
+            findings += seo_analyze(source.decode("utf-8", errors="ignore"), NAME, path, options.get("scan_roots"),
+                                    options.get("seo_project", False))
         for f in findings:
             f.setdefault("language", NAME)
         return findings, False

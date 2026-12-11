@@ -1,0 +1,9 @@
+<%- include('partials/head') %>
+<main>
+  <% if (user) { %>
+    <h1>Welcome back, <%= user.name %></h1>
+  <% } else { %>
+    <h1>Gear for every trail</h1>
+  <% } %>
+</main>
+<%- include('partials/footer') %>

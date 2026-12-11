@@ -1,0 +1,9 @@
+@model Post
+@{
+    ViewData["Title"] = Model.Title;
+    ViewData["Description"] = Model.Summary;
+}
+<article>
+    <h1>@Model.Title</h1>
+    @Html.Raw(Model.Html)
+</article>

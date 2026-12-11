@@ -1,0 +1,24 @@
+<!-- FIXTURE-RULES: SEO_NO_TITLE, SEO_NO_META_DESCRIPTION, SEO_NO_VIEWPORT, SEO_NO_LANG, SEO_NO_OPENGRAPH, SEO_NOINDEX, SEO_CANONICAL_LOCAL, SEO_IMG_LEGACY_FORMAT, SEO_IMG_NO_SIZE, SEO_MULTIPLE_H1, SEO_TITLE_LENGTH, SEO_DESCRIPTION_LENGTH -->
+<!doctype html>
+<html> <!-- EXPECT: SEO_NO_LANG -->
+<head> <!-- EXPECT: SEO_NO_TITLE, SEO_NO_META_DESCRIPTION, SEO_NO_VIEWPORT, SEO_NO_OPENGRAPH -->
+  <meta charset="utf-8">
+  <link rel="canonical" href="http://localhost:3000/products"> <!-- EXPECT: SEO_CANONICAL_LOCAL -->
+  <meta property="og:url" content="https://staging.shop.com/products"> <!-- EXPECT: SEO_CANONICAL_LOCAL -->
+  <link rel="icon" href="/favicon.png">
+</head>
+<body>
+  <h1>Products</h1>
+  <img src="/img/hero.jpg" alt="Hero"> <!-- EXPECT: SEO_IMG_LEGACY_FORMAT, SEO_IMG_NO_SIZE -->
+  <img src="/img/logo.png" alt="Logo" width="120" height="40"> <!-- SAFE (r3): a sized png is a deliberate choice -->
+  <img src="/img/shoe.webp" alt="Shoe" width="300" height="300"> <!-- SAFE: webp with size -->
+  <img src="/img/bag.avif" alt="Bag"> <!-- EXPECT: SEO_IMG_NO_SIZE -->
+  <picture>
+    <source srcset="/img/sale.webp" type="image/webp">
+    <img src="/img/sale.jpg" alt="Sale" width="800" height="400"> <!-- SAFE: picture offers webp -->
+  </picture>
+  <img src="data:image/png;base64,iVBORw0KGgo=" alt="" width="1" height="1"> <!-- SAFE: inline data -->
+  <img src="/img/banner.png" alt="Banner" style="aspect-ratio: 16/9" srcset="/img/banner.webp 1x"> <!-- SAFE: webp srcset, aspect-ratio -->
+  <h1>Related</h1> <!-- EXPECT: SEO_MULTIPLE_H1 -->
+</body>
+</html>

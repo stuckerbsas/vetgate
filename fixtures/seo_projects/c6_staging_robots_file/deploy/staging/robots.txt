@@ -1,0 +1,3 @@
+# staging environment: keep crawlers out
+User-agent: *
+Disallow: /
