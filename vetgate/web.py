@@ -509,6 +509,23 @@ FORM_PAGE_CTX_RE = re.compile(r"(?:^|[\/\s])(?:Render|Show|Display)\w*(?:Page|Fo
 LOCKOUT_OFF_RE = re.compile(r"\bPasswordSignInAsync\s*\([^;]*?(?:lockoutOnFailure\s*:\s*false|,\s*false\s*\)\s*;?)")
 
 
+APP_ROOT_FACT = {"csharp": "cs_app_root", "nodejs": "js_app_root", "php": "php_app_root"}
+NOT_PLAIN_LOGIN_RE = re.compile(r"\b(?:forgot\w*|reset|otp|verify (?:otp|code)|two factor|2fa|mfa|code|pin)\b")
+
+
+def _nothing_to_guess(unit: Unit, words: str, file_text: str, lang: str, path) -> bool:
+    """A sign-in endpoint of a whole app (its root is in the scan) where nothing anywhere checks the presented password
+    against a stored one: the login accepts any password, so throttling guesses protects nothing (that stub is its own
+    bug). Reset / OTP endpoints keep reporting. Completed walk of a git project only; hook / --diff: False."""
+    if path is None or lang not in APP_ROOT_FACT or NOT_PLAIN_LOGIN_RE.search(words) or \
+            CRED_CHECK_RE.search(unit.text):
+        return False
+    from .authscope import walk_covers
+    from .projectfacts import proves_absent, proves_fact
+    return walk_covers(path) and proves_fact(path, APP_ROOT_FACT[lang]) and \
+        proves_absent(path, ("cred_verify",), file_text)
+
+
 def auth_no_rate_limit(unit: Unit, file_text: str, lang: str, module: str, declared: set | None,
                        path=None) -> list[dict]:
     if not unit.endpoint:
@@ -536,6 +553,8 @@ def auth_no_rate_limit(unit: Unit, file_text: str, lang: str, module: str, decla
     from .globallimit import has_global_limiter
     if has_global_limiter(path):
         return []  # a limiter is mounted for the whole app (middleware, route group, reverse proxy)
+    if _nothing_to_guess(unit, words, file_text, lang, path):
+        return []
     i = _first_code_line(unit)
     return [_low("AUTH_NO_RATE_LIMIT", unit.line + i, f"login endpoint '{_label(unit)}'",
                  "no rate limit, throttle or lockout visible", "login / password reset",

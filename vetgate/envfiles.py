@@ -97,6 +97,32 @@ def check_file(path: Path) -> dict | None:
     return f
 
 
+SYMFONY_DOTENV_RE = re.compile(r'"symfony/(?:dotenv|framework-bundle|runtime|flex)"')
+
+
+def _reads_env_local(d: Path) -> bool:
+    """Whether the project in `d` uses a toolchain that reads `.env.local` / `.env.*.local` (Node tooling: Next, Vite,
+    CRA, dotenv-flow...; Symfony Dotenv). A Laravel / plain PHP app (it reads `.env` and `.env.<APP_ENV>`) or a .NET
+    app with no package.json never creates those files, so ignoring `.env` is not a gap there. Unknown: True."""
+    if (d / "package.json").exists():
+        return True
+    try:
+        names = {e.name for e in os.scandir(d)}
+    except OSError:
+        return True
+    php = "composer.json" in names or "artisan" in names
+    dotnet = any(n.endswith((".csproj", ".sln", ".fsproj", ".vbproj")) for n in names)
+    if not (php or dotnet):
+        return True
+    if "composer.json" in names:
+        try:
+            if SYMFONY_DOTENV_RE.search((d / "composer.json").read_text(encoding="utf-8", errors="ignore")):
+                return True
+        except OSError:
+            return True
+    return False
+
+
 def check_gitignore(gitignore: Path) -> dict | None:
     """ENV_GITIGNORE_GAP: this .gitignore ignores `.env` but `.env.local` in the same directory is not ignored."""
     d = Path(os.path.abspath(gitignore.parent))  # match_rule returns absolute dirs: a relative scan path must compare equal
@@ -105,6 +131,8 @@ def check_gitignore(gitignore: Path) -> dict | None:
     if not ignored or rule is None or where != d:
         return None
     if is_ignored_by_files(d / ".env.local"):
+        return None
+    if not _reads_env_local(d):
         return None
     f = make_finding("ENV_GITIGNORE_GAP", rule.line, severity="low",
                      source=f".gitignore pattern '{rule.pattern}' ignores .env only",

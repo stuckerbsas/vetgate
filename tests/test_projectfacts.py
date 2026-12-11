@@ -164,9 +164,34 @@ def test_cs_controller_slice_without_startup_or_auth_is_quiet(git_project):
     assert not _no_auth_hits(_controller(git_project))
 
 
-def test_cs_controller_with_startup_and_no_policy_reports(git_project):
+def test_cs_app_without_any_auth_is_quiet(git_project):
+    # root visible, nothing authenticates anywhere: no auth scheme the endpoint could be outside of
     (git_project / "Program.cs").write_text(PROGRAM_CS.format(extra="", tail=""))
+    assert not _no_auth_hits(_controller(git_project))
+
+
+def test_cs_controller_with_startup_auth_and_no_policy_reports(git_project):
+    (git_project / "Program.cs").write_text(PROGRAM_CS.format(extra="builder.Services.AddAuthentication().AddJwtBearer();\n",
+                                                              tail=""))
     assert _no_auth_hits(_controller(git_project))
+
+
+def test_cs_admin_controller_reports_in_app_without_auth(git_project):
+    (git_project / "Program.cs").write_text(PROGRAM_CS.format(extra="", tail=""))
+    p = git_project / "Controllers" / "AdminUsersController.cs"
+    p.parent.mkdir(parents=True)
+    p.write_text(CTRL_CS.replace("OrdersController", "AdminUsersController").replace("api/orders", "api/admin/users"))
+    assert _no_auth_hits(p)
+
+
+def test_cs_login_action_is_anonymous_by_necessity(git_project):
+    (git_project / "Program.cs").write_text(PROGRAM_CS.format(extra="builder.Services.AddAuthentication().AddJwtBearer();\n",
+                                                              tail=""))
+    p = git_project / "Controllers" / "AuthController.cs"
+    p.parent.mkdir(parents=True)
+    p.write_text(CTRL_CS.replace("OrdersController", "AuthController").replace("api/orders", "api/auth")
+                 .replace("[HttpPost]", '[HttpPost("login")]').replace("Create(", "Login("))
+    assert not _no_auth_hits(p)
 
 
 @pytest.mark.parametrize("extra,tail", [
@@ -204,17 +229,34 @@ def test_js_router_module_without_app_or_auth_is_quiet(git_project):
     assert not _no_auth_hits(p)
 
 
-@pytest.mark.parametrize("app", [
-    'const express = require("express");\nconst app = express();\napp.use("/api", require("./routes/orders"));\napp.listen(3000);\n',
-    'export const requireSession = (req, res, next) => (req.user ? next() : res.status(401).end());\n',
+APP_JS = 'const express = require("express");\nconst app = express();\napp.use("/api", require("./routes/orders"));\napp.listen(3000);\n'
+
+
+@pytest.mark.parametrize("app,pkg,quiet", [
+    (APP_JS, None, True),  # whole app visible, nothing authenticates: no auth scheme to be outside of
+    ('export const requireSession = (req, res, next) => (req.user ? next() : res.status(401).end());\n', None, False),
+    (APP_JS + 'app.get("/me", (req, res) => res.json(req.user));\n', None, False),
+    (APP_JS, '{"dependencies": {"express": "^4.19.2", "jsonwebtoken": "^9.0.0"}}', False),
+    (APP_JS, '{"dependencies": {"express": "^4.19.2", "stripe": "^17.0.0"}}', True),
 ])
-def test_js_router_reports_when_app_or_auth_visible(git_project, app):
+def test_js_router_reports_when_auth_visible(git_project, app, pkg, quiet):
     (git_project / "src").mkdir()
     (git_project / "src" / "app.js").write_text(app)
+    if pkg:
+        (git_project / "package.json").write_text(pkg)
     p = git_project / "src" / "routes" / "orders.js"
     p.parent.mkdir(parents=True)
     p.write_text(ROUTER_JS)
-    assert _no_auth_hits(p)
+    assert (not _no_auth_hits(p)) is quiet
+
+
+@pytest.mark.parametrize("route,quiet", [("/admin/users/:id", False), ("/login", True), ("/orders", True)])
+def test_js_admin_and_login_routes_in_app_without_auth(git_project, route, quiet):
+    (git_project / "app.js").write_text(APP_JS)
+    p = git_project / "routes" / "orders.js"
+    p.parent.mkdir()
+    p.write_text(ROUTER_JS.replace('"/orders"', f'"{route}"'))
+    assert (not _no_auth_hits(p)) is quiet
 
 
 def test_js_hook_scope_keeps_reporting(git_project):
@@ -224,7 +266,8 @@ def test_js_hook_scope_keeps_reporting(git_project):
 
 
 def test_cs_legacy_root_is_a_composition_root(git_project):
-    (git_project / "Global.asax.cs").write_text("public class Global : System.Web.HttpApplication { }\n")
+    (git_project / "Global.asax.cs").write_text("public class Global : System.Web.HttpApplication\n"
+                                                "{ void Check() { var n = User.Identity.Name; } }\n")
     assert _no_auth_hits(_controller(git_project))
 
 
@@ -235,7 +278,86 @@ def test_cs_legacy_root_is_a_composition_root(git_project):
 ])
 def test_js_global_auth_middleware(git_project, app, quiet):
     (git_project / "app.js").write_text(app)
+    (git_project / "package.json").write_text('{"dependencies": {"express-session": "^1.18.0"}}')  # the app authenticates
     p = git_project / "routes" / "orders.js"
     p.parent.mkdir()
     p.write_text(ROUTER_JS)
     assert (not _no_auth_hits(p)) is quiet
+
+
+# ------------------------------------------------------------------ ENDPOINT_NO_AUTH (PHP), AUTH_NO_RATE_LIMIT stub logins
+
+def _hits(path, rule, options=None):
+    from vetgate import languages
+    lang = languages.get({".cs": "csharp", ".php": "php"}.get(path.suffix, "nodejs"))
+    pf._cache.clear()
+    findings, _ = lang.analyze(path, path.read_bytes(), list(lang.FOCUSES), options or {})
+    return [f for f in findings if f["rule"] == rule]
+
+
+ROUTES_PHP = "<?php\nuse Illuminate\\Support\\Facades\\Route;\nRoute::post('{route}', [AccountController::class, 'store']);\n"
+
+
+@pytest.mark.parametrize("route,other,quiet", [
+    ("/accounts", "", True),  # nothing in the app authenticates
+    ("/admin/accounts", "", False),  # admin surface with no auth anywhere
+    ("/accounts", "<?php\nclass P { function me($request) { return $request->user(); } }\n", False),
+    ("/login", "<?php\nclass P { function me($request) { return $request->user(); } }\n", True),
+])
+def test_php_routes_without_any_auth(git_project, route, other, quiet):
+    (git_project / "composer.json").write_text('{"require": {"laravel/framework": "^11.0"}}')
+    if other:
+        (git_project / "app").mkdir()
+        (git_project / "app" / "Profile.php").write_text(other)
+    p = git_project / "routes" / "api.php"
+    p.parent.mkdir()
+    p.write_text(ROUTES_PHP.replace("{route}", route))
+    assert (not _hits(p, "ENDPOINT_NO_AUTH")) is quiet
+
+
+def test_php_route_files_without_manifest_keep_reporting(git_project):
+    p = git_project / "routes" / "api.php"
+    p.parent.mkdir()
+    p.write_text(ROUTES_PHP.replace("{route}", "/accounts"))
+    assert _hits(p, "ENDPOINT_NO_AUTH")
+
+
+def test_php_routes_hook_scope_keeps_reporting(git_project):
+    p = git_project / "routes" / "api.php"
+    p.parent.mkdir()
+    p.write_text(ROUTES_PHP.replace("{route}", "/accounts"))
+    assert _hits(p, "ENDPOINT_NO_AUTH", {"scope": "diff"})
+
+
+STUB_LOGIN_JS = ('const express = require("express");\nconst router = express.Router();\n'
+                 'router.post("/login", async (req, res) => {\n  const { email, password } = req.body;\n'
+                 '  if (!email || !password) return res.status(400).end();\n  return res.json({ ok: true, email });\n});\n'
+                 'module.exports = router;\n')
+
+
+@pytest.mark.parametrize("app,service,quiet", [
+    (APP_JS, "", True),  # whole app, nothing checks a password: nothing to brute-force
+    (APP_JS, "const ok = (u, p) => bcrypt.compare(p, u.passwordHash);\n", False),
+    (APP_JS, "const ok = (u, p) => u.password === p;\n", False),
+    (APP_JS, "const q = 'SELECT id FROM users WHERE email = $1 AND password = $2';\n", False),
+    (APP_JS, "const u = await User.findOne().where('password', hash(p));\n", False),
+    (APP_JS, "client.bind(dn, p); // ldapjs\nconst ldap = require('ldapjs');\nldap.bind(dn, p);\n", False),
+    ("", "", False),  # app root not in the scan: the check may live elsewhere
+])
+def test_rate_limit_on_stub_login(git_project, app, service, quiet):
+    if app:
+        (git_project / "app.js").write_text(app)
+    if service:
+        (git_project / "users.js").write_text(service)
+    p = git_project / "routes" / "auth.js"
+    p.parent.mkdir()
+    p.write_text(STUB_LOGIN_JS)
+    assert (not _hits(p, "AUTH_NO_RATE_LIMIT")) is quiet
+
+
+def test_rate_limit_reset_endpoint_keeps_reporting(git_project):
+    (git_project / "app.js").write_text(APP_JS)
+    p = git_project / "routes" / "auth.js"
+    p.parent.mkdir()
+    p.write_text(STUB_LOGIN_JS.replace('"/login"', '"/reset-password"').replace("password", "code"))
+    assert _hits(p, "AUTH_NO_RATE_LIMIT")

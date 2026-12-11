@@ -207,6 +207,17 @@ class EnvFileTests(unittest.TestCase):
             os.chdir(cwd)
         self.assertIn((".gitignore", "ENV_GITIGNORE_GAP", "low"), got)
 
+    def test_gitignore_gap_only_where_env_local_is_read(self):
+        # Laravel / plain PHP and .NET never read .env.local: ignoring .env is the whole family there
+        self._write(".gitignore", ".env\n.env.backup\n")
+        self._write("composer.json", '{"require": {"laravel/framework": "^11.0"}}')
+        self.assertNotIn((".gitignore", "ENV_GITIGNORE_GAP", "low"), _rules(_run_cli(self.tmp)))
+        self._write("composer.json", '{"require": {"symfony/dotenv": "^7.0"}}')  # Symfony reads .env.local
+        self.assertIn((".gitignore", "ENV_GITIGNORE_GAP", "low"), _rules(_run_cli(self.tmp)))
+        self._write("composer.json", '{"require": {"laravel/framework": "^11.0"}}')
+        self._write("package.json", '{"devDependencies": {"vite": "^5.0.0"}}')  # Node tooling beside it does
+        self.assertIn((".gitignore", "ENV_GITIGNORE_GAP", "low"), _rules(_run_cli(self.tmp)))
+
     @unittest.skipUnless(HAS_GIT, "git not installed")
     def test_git_repo_tracked_and_ignored(self):
         def git(*a):
