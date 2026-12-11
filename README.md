@@ -91,7 +91,7 @@ git diff --name-only | vetgate --files-from -
 | `--min-severity info/low/medium/high` | default `medium` for security only, `low` otherwise; `info` findings (informational) show with low ones, are counted apart and never fail a run or reach the hook |
 | `--format json/text/compact/sarif` | SARIF works with GitHub code scanning |
 | `--disable RULE,...` | skip rules |
-| `--include-tests` | also scan test projects (skipped by default) |
+| `--include-tests` | scan test projects/files fully (by default they report only real-shaped credentials) |
 | `--include-dapper` | C#: also check dynamic Dapper SQL |
 | `--no-fail` | always exit 0 |
 

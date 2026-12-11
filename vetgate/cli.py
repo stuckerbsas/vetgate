@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 from . import languages
+from . import testsecret
 from . import __version__
 from .core import (
     SEVERITY_RANK, expand_targets, files_from_diff, files_from_list, finalize, keep_file, render_compact, render_sarif, render_text,
@@ -44,7 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--diff", nargs="?", const="HEAD", metavar="REF",
                    help="Scan only files changed vs REF (default HEAD) plus untracked files.")
     p.add_argument("--project-walk", action="store_true", help=argparse.SUPPRESS)  # pre-commit: repo-wide checks stay on
-    p.add_argument("--include-tests", action="store_true", help="Do not skip test projects/files.")
+    p.add_argument("--include-tests", action="store_true", help="Scan test projects/files fully (default: only real-shaped credentials are reported there).")
     p.add_argument("--format", choices=["json", "text", "compact", "sarif"], default="json")
     p.add_argument("--disable", type=_csv, default=[], metavar="RULES", help="Comma list of rule ids to skip.")
     p.add_argument("--strict-ignores", action="store_true",
@@ -270,10 +271,18 @@ def run(args) -> tuple[dict, int]:
         if lang is None:
             continue
         is_explicit = explicit if explicit is not None else f.resolve() in explicit_files
-        if not keep_file(f, is_explicit, args.include_tests, lang.is_test_file, listed=explicit is False,
-                         base=targets[0] if targets and targets[0].is_dir() else None) or is_excluded(f, cfg):
+        scan_base = targets[0] if targets and targets[0].is_dir() else None
+        if not keep_file(f, is_explicit, True, lang.is_test_file,  # test files are kept: see tests_only_secrets
+                         listed=explicit is False, base=scan_base) or is_excluded(f, cfg):
             continue
+        # test files without --include-tests: only real-shaped credentials are reported (vetgate/testsecret.py)
+        tests_only_secrets = not args.include_tests and (
+            (not is_explicit and lang.is_test_file(f)) or testsecret.is_test(f, scan_base))
         active = [x for x in focuses if x in lang.FOCUSES]
+        if tests_only_secrets:
+            active = [x for x in active if x == "security"]
+            if not active:
+                continue
         for x in focuses:
             if x not in lang.FOCUSES and x != "deps":
                 skipped.setdefault(lang.NAME, set()).add(x)
@@ -283,11 +292,20 @@ def run(args) -> tuple[dict, int]:
             unreadable.append({"file": str(f), "error": _read_error(e)})
             continue
         findings, syntax_errors = lang.analyze(f, source, active, options)
+        if tests_only_secrets:
+            findings = [x for x in testsecret.secrets_only(f, findings, scan_base, source) if not x.get("file")]
+            for fd in findings:
+                fd.setdefault("language", lang.NAME)
+            apply_severity(findings, cfg)
+            results.append({"file": str(f), "language": lang.NAME, "syntax_errors": False,
+                            "findings": finalize(f, findings, min_sev, source, set(args.disable),
+                                                 strict_ignores=args.strict_ignores)})
+            continue
         # cross-file findings (vetgate/crossfile.py) sit at a line of another file: routed to that file's result below
         for fd in [x for x in findings if x.get("file")]:
             foreign.setdefault(str(Path(fd["file"]).resolve()), []).append(fd)
         findings = [x for x in findings if not x.get("file")]
-        findings = core.apply_path_context(f, findings, targets[0] if targets and targets[0].is_dir() else None)
+        findings = core.apply_path_context(f, findings, targets[0] if targets and targets[0].is_dir() else None, source)
         for fd in findings:
             fd.setdefault("language", lang.NAME)
         apply_severity(findings, cfg)

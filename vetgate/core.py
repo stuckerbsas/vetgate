@@ -249,11 +249,15 @@ def path_parts(path: Path, base: Path | None = None) -> tuple[str, ...]:
     return ()
 
 
-def apply_path_context(path: Path, findings: list[dict], base: Path | None = None) -> list[dict]:
+def apply_path_context(path: Path, findings: list[dict], base: Path | None = None,
+                       source: bytes | None = None) -> list[dict]:
     """Seeder / seed-data / dev-tool code is treated like test code for INSECURE_RANDOM (dropped); findings of
-    DEMO_DOWNGRADE_RULES under demo / example / sample directories are kept but reported at low."""
+    DEMO_DOWNGRADE_RULES under demo / example / sample directories are kept but reported at low. In test files,
+    fixture credentials are not HARDCODED_SECRET (vetgate/testsecret.py)."""
     if not findings:
         return findings
+    from .testsecret import apply as test_secrets
+    findings = test_secrets(path, findings, base, source)
     dirs = path_parts(path, base)
     seed = any(SEED_DIR_RE.match(d) for d in dirs) or bool(SEED_FILE_RE.search(path.name))
     demo = any(DEMO_DIR_RE.match(d) for d in dirs)
