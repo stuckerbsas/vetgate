@@ -16,7 +16,7 @@ from . import thresholds as _thresholds
 
 CONFIG_NAME = ".vetgate.toml"
 SEVERITIES = ("low", "medium", "high")
-FOCUSES = ("security", "debug", "quality", "practices", "performance", "all", "deps")
+FOCUSES = ("security", "debug", "quality", "practices", "performance", "all", "deps", "seo")
 THRESHOLDS = tuple(_thresholds.DEFAULTS)  # defaults live in vetgate/thresholds.py
 TOP_KEYS = ("focus", "min_severity", "disable", "exclude", "include_tests", "strict_ignores", "thresholds", "severity",
             "deps")

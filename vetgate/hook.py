@@ -68,7 +68,8 @@ def scan(path: Path, cfg: dict) -> list[dict]:
     from .core import finalize
     lang = languages.for_path(path)
     focus = [x for x in (cfg.get("focus") or ["all"]) if x != "deps"]  # deps (network) never runs in hooks
-    active = list(lang.FOCUSES) if "all" in focus else [x for x in lang.FOCUSES if x in focus]
+    # seo is opt-in (never part of "all"); its project-level checks never run in hooks
+    active = [x for x in lang.FOCUSES if x in focus or ("all" in focus and x != "seo")]
     source = path.read_bytes()
     findings, _ = lang.analyze(path, source, active, {"thresholds": cfg.get("thresholds", {}), "scope": "diff"})
     from .core import apply_path_context

@@ -494,7 +494,7 @@ def resolve() -> dict:
                     cache[k] = None
                 else:
                     source = p.read_bytes()
-                    raw, _ = lang.analyze(p, source, list(lang.FOCUSES), {})
+                    raw, _ = lang.analyze(p, source, [x for x in lang.FOCUSES if x != "seo"], {})
                     raw = [x for x in raw if not x.get("xfile")]
                     current = {(f["rule"], _line_hash(p, f["line"])) for f in finalize(p, raw, "low", source)}
                     hashes: dict[str, list[int]] = {}
@@ -651,7 +651,7 @@ def build_report(target: str, kind: str = "false-positive", rule: str | None = N
     lang = languages.for_path(path)
     if lang is not None:
         source = path.read_bytes()
-        raw, _ = lang.analyze(path, source, list(lang.FOCUSES), {})
+        raw, _ = lang.analyze(path, source, [x for x in lang.FOCUSES if x != "seo"], {})
         raw = [x for x in raw if not x.get("xfile")]
         for f in finalize(path, raw, "low"):
             if f["line"] == line and (rule is None or f["rule"] == rule):
