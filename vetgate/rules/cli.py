@@ -1,5 +1,6 @@
 """`vetgate rules split [CLAUDE.md] [--root DIR] [--write | --out DIR] ...`
-`vetgate rules for FILE [--max N | --all]`: only the rule traps that apply to FILE (rules on demand)."""
+`vetgate rules for FILE [--max N | --all]`: only the rule traps that apply to FILE (rules on demand).
+`vetgate rules usage <report.json...> [--known ids.txt]`"""
 from __future__ import annotations
 
 import argparse
@@ -39,11 +40,16 @@ def main(argv=None) -> int:
     x = sub.add_parser("index", help="build .vetgate/rules-index.json for `rules for` and the rules hook")
     x.add_argument("--root", default=".")
     x.add_argument("--rules-dir")
+    u = sub.add_parser("usage", help="hits per rule id across vetgate JSON reports")
+    u.add_argument("reports", nargs="+", help="files written by `vetgate ... --format json`")
+    u.add_argument("--known", help="file with one rule id per line: ids with no hit are listed with 0")
     a = ap.parse_args(argv)
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except (AttributeError, ValueError):
         pass
+    if a.cmd == "usage":
+        return _usage(a)
 
     if a.cmd == "for":
         return _for(a)
@@ -80,6 +86,21 @@ def main(argv=None) -> int:
             return 2
         for w in written:
             print(f"wrote {w}")
+    return 0
+
+
+def _usage(a) -> int:
+    from . import usage as U
+    try:
+        names, per_rule = U.count(a.reports)
+        known = []
+        if a.known:
+            known = [ln.strip() for ln in Path(a.known).read_text(encoding="utf-8").splitlines()
+                     if ln.strip() and not ln.lstrip().startswith("#")]
+    except (OSError, ValueError, KeyError) as e:
+        print(f"vetgate rules usage: {e}", file=sys.stderr)
+        return 2
+    print(U.report(names, per_rule, known))
     return 0
 
 
