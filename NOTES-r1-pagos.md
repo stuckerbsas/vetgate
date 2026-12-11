@@ -52,6 +52,16 @@ Left on purpose (the rule is right, the case is labelled clean for another issue
 Noise on the other open clean cases (ag-areas debug / quality / performance, ag-practice; 102 cases): 3 with a pagos
 finding, all real shapes (client UnitPrice summed into an order, float money in PHP).
 
+## Real repo (Kryoss, read-only)
+- Base full scan (`--focus security,practices --min-severity low`): 0 pagos findings in 3707 reported files (40 min).
+- Every change only removes findings, except the JS PAID_API_UNBOUNDED gate (a "cache" word in a comment / string no
+  longer silences the file). The 22 Kryoss JS/TS files with a paid-SDK / paid-host mention were scanned with d978556
+  and with this branch: same findings, 0 pagos in both. No second full scan.
+
+## Tests
+- Fixtures all green (`run_fixtures.py --skip-fp`); tests/test_money_r1.py (cross-file, tmp git projects),
+  test_money_ast / test_payments / test_hook green; full suite `pytest -q` green.
+
 ## Doubtful / policy changes
 - CHARGE_NO_IDEMPOTENCY: an opaque wrapper called once from a request handler is now quiet (double submit through an
   app client whose declaration is not visible / takes no key). Interactive double submit is still caught when the
@@ -59,3 +69,9 @@ finding, all real shapes (client UnitPrice summed into an order, float money in 
 - COUPON_REUSE_RACE per-user low tier dropped when the redemption is locked (doc said "even when guarded").
 - CLIENT_TRUSTED_PRICE in a refund handler is dropped only when a refund-vs-captured bound is visible (unbounded
   store-credit refunds are still reported, low).
+- A key carried in a request type behind an interface-only declaration (`ChargeAsync(ChargeRequest r)` where
+  ChargeRequest has `IdempotencyKey`) is not seen as "offered": the call is judged as an opaque wrapper.
+- The retried-context list (retry loop / policy words, ShouldQueue, $tries, Hangfire, BullMQ, *Job / *Worker files...)
+  is not measured on an opaque-wrapper job case: no practice problem case has that shape.
+- JS cache hole only partly closed: an identifier named `cache` anywhere in the file still silences PAID_API_UNBOUNDED.
+- The 2.5% is on sets these fixes were tuned on: not a forecast for the sealed set.

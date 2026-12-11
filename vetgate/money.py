@@ -309,7 +309,7 @@ def _key_param(params: str, body: str) -> int | None:
     return None
 
 
-def _wrapper_verdict(call_seg: str, meth: str, lang: str, file_m: str, fn_c: str) -> bool:
+def _wrapper_verdict(call_seg: str, meth: str, lang: str, file_m: str, fn_m: str) -> bool:
     """An app's own gateway wrapper (`_billing.ChargeAsync(...)`, `$this->gateway->charge(...)`, `createCharge({...})`)
     called with no key in the function. True: report. The key is the wrapper's business when its declaration takes
     none; the call is reported when a declaration offers a key and the call leaves it out, or when the charge runs
@@ -332,7 +332,8 @@ def _wrapper_verdict(call_seg: str, meth: str, lang: str, file_m: str, fn_c: str
     if offers:
         return True
     path = getattr(_STATE, "path", None) or ""
-    return bool(RETRY_FN_RE.search(fn_c) or RETRY_FILE_RE.search(file_m) or
+    # fn_m has its strings blanked: "Payment attempt failed" in a log line is not a retry
+    return bool(RETRY_FN_RE.search(fn_m) or RETRY_FILE_RE.search(file_m) or
                 RETRY_NAME_RE.search(Path(str(path)).stem) or RETRY_NAME_RE.search(Path(str(path)).parent.name))
 
 
@@ -376,7 +377,7 @@ def charge_no_idempotency(code: str, m: str, lang: str, fns) -> list[dict]:
             if has_key:
                 continue
             if wrapper and not (null_m and abs(line_at(body_c, null_m.start()) - line_at(body_c, pos)) <= 6) and \
-                    not _wrapper_verdict(seg, wrapper, lang, code, body_c):
+                    not _wrapper_verdict(seg, wrapper, lang, code, body_m):
                 continue
             pos_abs = a + (null_m.start() if null_m and abs(line_at(body_c, null_m.start()) - line_at(body_c, pos)) <= 6
                            else pos)

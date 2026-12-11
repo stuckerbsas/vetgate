@@ -14,11 +14,12 @@ from .common import CALL_TYPES, FUNCTION_LIKE, call_args, call_name, iter_nodes,
 SDK_CHAIN_RE = re.compile(r"(?:->|::)(?:chat|completions|messages|responses|embeddings|images)\(\)\s*->\s*create\(|"
                           r"->generateContent\(|->embedContent\(")
 SDK_HINT_RE = re.compile(r"(?i)openai|anthropic|gemini|googlemaps|mistral|cohere|groq|replicate")
-LIMIT_RE = re.compile(r"(?i)rate.?limit|throttle|RateLimiter|quota|\bcache\b|Cache::|remember\(|memoiz|maxCalls|"
-                      r"maxRequests|array_slice|array_chunk|"
-                      # a run cap: a counter compared with a limit / max variable (`if ($generated >= $limit) break;`)
-                      r"(?:>=?|<=?)\s*\$(?!\w*(?:token|retr|attempt|length|len\b|size))\w*(?:limit|max|cap)\w*\b|"
-                      r"\$(?!\w*(?:token|retr|attempt|length|len\b|size))\w*(?:limit|max|cap)\w*\s*(?:>=?|<=?)\s*\$")
+# a run cap: a counter compared with a limit / max / cap variable (`if ($generated >= $limit) break;`); not `=>` / `->`,
+# not `$captured` / `$caption`, not token / retry / size limits
+_CAP_VAR = r"\$(?!\w*(?i:token|retr|attempt|length|size))(?:\w+_|[a-z]\w*?(?=[A-Z]))?(?i:limit|max|cap)(?:_\w*|[A-Z]\w*)?\b"
+LIMIT_RE = re.compile(r"(?i:rate.?limit|throttle|RateLimiter|quota|\bcache\b|Cache::|remember\(|memoiz|maxCalls|"
+                      r"maxRequests|array_slice|array_chunk)|"
+                      r"(?<![=\-])(?:>=?|<=?)\s*" + _CAP_VAR + r"|" + _CAP_VAR + r"\s*(?:>=?|<=?)(?![=>])")
 HTTP_FUNCS = {"curl_init", "file_get_contents", "curl_setopt"}
 HTTP_METHODS = {"get", "post", "put", "request", "send"}
 LOOPS = {"for_statement", "foreach_statement", "while_statement", "do_statement"}

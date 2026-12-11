@@ -151,12 +151,21 @@ class WrapperDeclarationTest(unittest.TestCase):
             projectfacts.set_scope({})
 
 
+class WebhookVerifierSlotTest(unittest.TestCase):
+    def test_php_function_named_verify_is_not_a_verifier(self):
+        # the PHP pack keeps the unit's own name / file in guard_text: a verify* name there checks nothing
+        d = project({"payment_webhook.php": "<?php\nfunction verifyAndMarkPaid()\n{\n"
+                     "    $data = json_decode(file_get_contents('php://input'), true);\n"
+                     "    $order = Order::find($data['order_id']);\n    $order->status = 'paid';\n    $order->save();\n}\n"})
+        self.assertIn((6, "PAYMENT_WEBHOOK_UNVERIFIED"), scan(d / "payment_webhook.php"))
+
+
 class FixtureTest(unittest.TestCase):
     def test_r1_fixtures_are_green(self):
         import run_fixtures
         for lang_name, name in (("csharp", "money_r1_fixture.cs"), ("nodejs", "money_r1_fixture.ts"),
                                 ("php", "money_r1_fixture.php"), ("php", "cost_cap_r1_fixture.php"),
-                                ("nodejs", "cost_cache_r1_fixture.ts")):
+                                ("nodejs", "cost_cache_r1_fixture.ts"), ("php", "cost_cap2_r1_fixture.php")):
             lang = languages.get(lang_name)
             self.assertEqual(run_fixtures.check_fixture(ROOT / "fixtures" / lang_name / name, lang), [], name)
 

@@ -23,10 +23,10 @@ SDK_HINT_RE = re.compile(r"(?i)openai|anthropic|@google/(?:genai|generative-ai)|
 HTTP_CALLS = {"fetch", "get", "post", "put", "request", "axios", "got", "ky"}
 LOOPS = {"for_statement", "for_in_statement", "while_statement", "do_statement"}
 ITER_METHODS = {"map", "forEach", "flatMap", "filter", "reduce", "some", "every"}
-LIMIT_RE = re.compile(r"(?i)rate.?limit|throttle|debounce|p-limit|pLimit|bottleneck|quota|memoiz|"
+LIMIT_RE = re.compile(r"(?i)rate.?limit|throttle|debounce|p-limit|pLimit|bottleneck|quota|lru|memoiz|"
                       r"maxCalls|maxRequests|useMemo|useQuery|swr")
-# a cache counts as code (`const cache = new Map()`, `lru`), not as a word in a comment or a string ('no-cache')
-CACHE_WORD_RE = re.compile(r"(?i)\bcache\b|\blru\b")
+# a cache counts as code (`const cache = new Map()`), not as a word in a comment or a string ('no-cache')
+CACHE_WORD_RE = re.compile(r"(?i)\bcache\b")
 # A cap counts only where it bounds the loop itself (`.slice(0, MAX)` on the iterated list, `i < MAX`, a break on a
 # max), never as a word anywhere in the file: `max_tokens` bounds tokens per call, `MAX_RETRIES` bounds retries.
 CONST_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]*|\d+|(?i:max|limit|cap)\w*|\w*(?:Max|Limit|Cap)")

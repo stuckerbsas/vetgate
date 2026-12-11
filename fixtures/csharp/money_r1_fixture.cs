@@ -37,6 +37,16 @@ public sealed class SeatCheckoutController : ControllerBase
         return Ok(reference);
     }
 
+    [HttpPost("reserve-logged")]
+    public async Task<IActionResult> ReserveLogged([FromBody] SeatRequest request, CancellationToken ct)
+    {
+        var fee = await _db.Fees.FirstAsync(f => f.Kind == "seat", ct);
+        // the words in a log message are not a retry
+        _logger.LogInformation("Seat charge attempt for {Customer}; the client may retry later", request.CustomerId);
+        var reference = await _billingClient.ChargeSeatFeeAsync(request.CustomerId, fee.Amount, "EUR", ct);
+        return Ok(reference);
+    }
+
     [HttpPost("deposit")]
     public async Task<IActionResult> Deposit([FromBody] SeatRequest request, CancellationToken ct)
     {

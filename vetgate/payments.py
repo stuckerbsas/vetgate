@@ -678,7 +678,8 @@ PARSE_EVENT_RE = re.compile(r"(?i)\bEventUtility\s*\.\s*ParseEvent\s*\(|\bEvent:
                             r"(?:as\s+[\w<>\[\]]+\s*)?;")
 # a verifier mounted on the webhook route itself (`router.post('/paddle', verifyPaddle, handler)`,
 # `[ServiceFilter(typeof(ValidateStripeSignature))]`): the provider cannot log in, so a verify* / validate* step on a
-# payment webhook route is the signature / HMAC check. Only the middleware / attribute slot counts, never the body.
+# payment webhook route is the signature / HMAC check. Only the Node middleware slot counts (the other packs keep the
+# unit's own name / context there), never the body.
 VERIFIER_MW_RE = re.compile(r"(?<![\w$.])(?:verify|validate|authenticate)(?!(?:Jwt|Token|User|Session|Login|Admin|Role|"
                             r"Body|Schema|Input|Request|Dto|Params|Query|Csrf)\b)[A-Z]\w*|"
                             r"(?<![\w$.])(?:verify|validate)_\w+")
@@ -731,7 +732,7 @@ def payment_webhook_unverified(unit: Unit, file_text: str, module: str) -> list[
     if not sinks and not body_status:
         return []
     if SIGNATURE_RE.search(text) or SIGNATURE_RE.search(unit.guard_text) or SIGNATURE_RE.search(file_text) or \
-            VERIFIER_MW_RE.search(unit.guard_text) or _secret_used(text + "\n" + unit.guard_text + "\n" + file_text):
+            (module.startswith("nodejs") and VERIFIER_MW_RE.search(unit.guard_text)) or _secret_used(text + "\n" + unit.guard_text + "\n" + file_text):
         return []
     fetch = FETCH_RE.search(text)
     if fetch:
