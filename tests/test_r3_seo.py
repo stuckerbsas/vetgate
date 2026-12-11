@@ -163,7 +163,10 @@ class RenderModel(unittest.TestCase):
         out = site({"views/partials/head.ejs": head,
                     "views/index.ejs": "<%- include('partials/head') %>\n<h1>Hi</h1>\n"})
         self.assertIn(("views/partials/head.ejs", 2, "SEO_NO_LANG"), out)
-        self.assertIn(("views/partials/head.ejs", 3, "SEO_NO_OPENGRAPH"), out)
+        self.assertNotIn("SEO_NO_OPENGRAPH", [r for _, _, r in out])  # a plain page, no OG anywhere: not judged
+        out = site({"views/partials/head.ejs": head,
+                    "views/blog/post.ejs": "<%- include('../partials/head') %>\n<h1>Hi</h1>\n"})
+        self.assertIn(("views/partials/head.ejs", 3, "SEO_NO_OPENGRAPH"), out)  # an article: meant to be shared
 
     def test_spa_entry_library_demo_and_head_manager(self):
         page = ('<!doctype html>\n<html lang="en">\n<head>\n<meta name="viewport" content="width=device-width">\n'
@@ -211,7 +214,7 @@ class Tags(unittest.TestCase):
         t = Tpl(Path("a.blade.php"), "a.blade.php", "@if($x)\n<h1>a</h1>\n@else\n<h1>b</h1>\n@endif\n")
         self.assertEqual(len(h1s(t)), 1)
         t = Tpl(Path("b.html"), "b.html", "<h1>x</h1><article><h1>a</h1></article><article><h1>b</h1></article>")
-        self.assertEqual(sorted(s for _, s in h1s(t)), [False, True, True])
+        self.assertEqual(sorted(s for _, s in h1s(t)), ["", "article", "article"])
 
     def test_conditions(self):
         js = "if (process.env.APP_ENV !== 'production') {\n  app.use((req, res, next) => {\n    res.set('X', 'y');\n"

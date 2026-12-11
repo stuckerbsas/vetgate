@@ -75,7 +75,7 @@ class ProjectChecks(unittest.TestCase):
             out = seo.project_checks([root], [(page, PAGE)])
             hit = [(p, fd) for p, fd in out if fd["rule"] == "SEO_ROBOTS_BLOCKS_ALL"]
             self.assertEqual([(p, fd["line"]) for p, fd in hit], [(str(robots), 3)])
-            self.assertIn("SEO_SITEMAP_NOT_IN_ROBOTS", rules(out))
+            self.assertIn("SEO_NO_SITEMAP", rules(out))  # r3: SITEMAP_NOT_IN_ROBOTS only when a sitemap exists
 
     def test_robots_blocking_one_bot_only_is_fine(self):
         with tempfile.TemporaryDirectory() as d:

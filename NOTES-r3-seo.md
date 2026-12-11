@@ -118,3 +118,34 @@ with VETGATE_SEO_LLMS=1. Cost: a bad case "public site with no robots.txt at all
 - Absence policy above (gated): accepted the miss of "no robots.txt at all" to keep clean cases silent.
 - Title/OG missing in a layout: reported on the layout <head> line (or on the view's first line when only that view
   lacks the slot). If the benchmark marks the article view instead of the layout, those cases are missed.
+
+## Round 2 (orchestrator: practice set 16/16 detected, 6/16 clean cases with a false alarm)
+Goal: <= 1/16 false alarms. Rules that can fire on a clean small site, tightened with general reasons:
+- SEO_NO_OPENGRAPH: only on pages meant to be shared: blog / post / article / news / product / event / recipe paths,
+  og:type, an SPA entry, or a project that has OG on other pages (the gap is then an inconsistency). A minimal page in
+  a project with no social tags anywhere is not judged.
+- SEO_NO_META_DESCRIPTION (missing): only when the project shows description intent somewhere (a description meta,
+  @yield/@section('description'), ViewData["Description"], description passed to res.render / view()), the page has
+  og:* tags, or it is an SPA entry. Empty / placeholder descriptions still fire everywhere.
+- SEO_TITLE_LENGTH > 80 (was 70), SEO_DESCRIPTION_LENGTH > 230 (was 200): "far too long" / "extremely long".
+  Placeholder titles no longer include Index / App / Test / Home page / Title.
+- SEO_IMG_LEGACY_FORMAT: only on images that are also unsized (a sized jpg/png is a deliberate choice).
+- SEO_IMG_NO_SIZE: CSS sizing broadened (fixed width or height, `.gallery img {aspect-ratio}` when that class is in
+  the template; a reset like `img {height:auto}` does not count), inline style width counts.
+- Images and h1 are not judged on private / not-for-search pages (admin, account, [Authorize], auth-only routes,
+  thank-you / search / error pages): page-experience ranking does not apply. lang / viewport still are.
+- h1: an h1 inside <article> or <aside> is its own context; <section> needs two or more; <nav> counts.
+- Intent pages also by content: a title / h1 saying thank you, search results, not found, 404, error, preview, order
+  confirmed... (noindex there is fine, no description / OG needed).
+- Auth-only views: Laravel `middleware('auth')` route groups / controller-wide auth middleware, Express routes with an
+  auth middleware (ensureAuthenticated, requireAuth, isLoggedIn...) -> those views are private.
+- Not site pages: handbook, wiki, runbooks, notes, kb, design-system folders. Private: tools, staff, intranet, backend.
+  E-mail by content: <table role="presentation"> / cellpadding.
+- SEO_SITEMAP_NOT_IN_ROBOTS only when a sitemap exists (otherwise SEO_NO_SITEMAP covers it under the curated policy).
+- Code canonical: a local URL under an environment key (development: / 'local' => / test:) is a dev value.
+
+Own fixtures after round 2: 140 cases (14 new clean traps `c2r_*`): bad 68/68, clean 72/72 (same with CRLF).
+Bad cases that now rely on the new gates: k2_razor_layout_no_description (views set ViewData["Description"]), the k3
+OG cases (blog / article paths, or OG on another page).
+wt-bench-apps `--focus seo`: 41 -> 12 (juice-shop component images sized by component CSS, error / layout
+description-only pages without description intent).

@@ -21,7 +21,8 @@ from pathlib import Path
 # ------------------------------------------------------------------ path classes (relative posix path, lower case)
 # not a site page at all: internal docs, mockups, reports, demos, tests (no document / image checks)
 NONSITE_RE = re.compile(r"(?:^|/)(?:docs?|documentation|examples?|samples?|demos?|mockups?|prototypes?|wireframes?|"
-                        r"reports?|playground|sandbox|storybook|stories|styleguide|test|tests|spec|e2e|__tests__|"
+                        r"reports?|playground|sandbox|storybook|styleguide|style-guide|design-system|handbook|wiki|"
+                        r"runbooks?|playbooks?|internal-docs|notes|kb|test|tests|spec|e2e|__tests__|"
                         r"fixtures?|benchmarks?|\.github)(?:/|$)|"
                         r"(?:^|/)[^/]*(?:mockup|wireframe|prototype|-demo|_demo|demo\.|report\.|-report|_report)[^/]*$")
 # private pages: no description / OpenGraph / canonical needed, noindex on purpose (lang + viewport still matter)
@@ -29,13 +30,13 @@ PRIVATE_RE = re.compile(r"(?:^|[/_.-])(?:admin\w*|dashboard\w*|backoffice|back-o
                         r"signin|sign-in|signup|sign-up|register|auth|identity|passwords?|reset|forgot\w*|profile|"
                         r"settings|internal|private[\w-]*|staging|manage|manager|panel|cms|members?|my-?account|"
                         r"billing|intranet|console|embed|sso|redirect|maintenance|previews?|verify\w*|"
-                        r"two-factor|2fa|mfa|invoices?|orders?)(?:[/_.-]|$)")
+                        r"two-factor|2fa|mfa|invoices?|orders?|tools?|intranet|staff|employees?|backend)(?:[/_.-]|$)")
 # public-ish pages where noindex is the right call
 INTENT_NOINDEX_RE = re.compile(r"(?:^|[/_.-])(?:thank\w*|confirm\w*|success|search\w*|results?|errors?|error\w*|"
                                r"4\d\d|5\d\d|not-?found|offline|unsubscribe\w*|print|drafts?|checkout|cart|"
                                r"preview\w*|staging|tags?|feed|amp)(?:[/_.-]|$)")
 EMAIL_PATH_RE = re.compile(r"(?:^|[/._-])(?:e?mails?|newsletters?|notifications?|mailables?)(?:[/._-]|$)")
-EMAIL_RE = re.compile(r"(?i)<!--\[if mso|mso-|bgcolor=")
+EMAIL_RE = re.compile(r"(?i)<!--\[if mso|mso-|bgcolor=|<table[^>]*role\s*=\s*[\"']presentation|<table[^>]*cellpadding")
 SITE_DIR_RE = re.compile(r"(?:^|/)(?:public|wwwroot|static|www|htdocs|public_html|views|templates|pages|layouts|"
                          r"_layouts|_includes|site|web|resources)(?:/|$)")
 
@@ -53,12 +54,23 @@ META_RE = re.compile(r"(?i)<meta\b([^>]*)>")
 TITLE_RE = re.compile(r"(?is)<title\b[^>]*>(.*?)</title\s*>")
 PLACEHOLDER_TITLE_RE = re.compile(r"(?i)^\s*(?:document|untitled(?: document)?|title|page title|my (?:web)?site|"
                                   r"(?:my )?(?:react|vue|vite|svelte|angular|next\.?js|nuxt|astro) app|"
-                                  r"vite(?:\s*\+\s*[\w.]+)+|create react app|home page|index|todo|lorem ipsum.*|"
-                                  r"new page|test|welcome to (?:react|vue|vite)|app)\s*$")
+                                  r"vite(?:\s*\+\s*[\w.]+)+|create react app|todo|lorem ipsum.*|"
+                                  r"new page|welcome to (?:react|vue|vite))\s*$")
 PLACEHOLDER_DESC_RE = re.compile(r"(?i)^\s*(?:web site created using create-react-app|description|page description|"
                                  r"todo\b.*|lorem ipsum.*|my (?:web)?site|a (?:vite|react|vue) (?:app|project)|"
                                  r"(?:enter|add) (?:a )?description(?: here)?)\s*\.?\s*$")
-TITLE_MAX, DESC_MAX = 70, 200
+TITLE_MAX, DESC_MAX = 80, 230  # "far too long" / "extremely long": well past the ~60 / ~160 snippet limits
+# shareable content: pages people link to, where a missing OpenGraph card shows (spec: typically article / blog pages)
+SHAREABLE_RE = re.compile(r"(?:^|[/_.-])(?:blog|posts?|articles?|news|stor(?:y|ies)|journal|recipes?|products?|"
+                          r"events?|press|magazine|podcasts?|episodes?)(?:[/_.-]|$)")
+# a page whose own title / heading says it is a thank-you, search, error or preview page
+INTENT_TEXT_RE = re.compile(r"(?i)<(?:title|h1)\b[^>]*>[^<]*(?:thank|search results|results for|not found|\b404\b|"
+                            r"\b500\b|\berror\b|went wrong|preview|draft|order (?:confirmed|complete|received)|"
+                            r"confirmation|unsubscribed|signed out|logged out)")
+DESC_INTENT_RE = re.compile(r"(?i)name\s*=\s*[\"']description|@(?:yield|section|hasSection)\(\s*['\"](?:meta[_-]?)?"
+                            r"description|ViewData\[\s*\"(?:Meta)?Description\"|ViewBag\.(?:Meta)?Description|"
+                            r"\$(?:meta[_-]?)?description\b|<%[=-]\s*(?:\w+\.)?(?:meta[_-]?)?description\b|"
+                            r"\{\{\s*(?:\w+\.)?(?:meta[_-]?)?description\b")
 
 
 def attr(attrs: str, name: str) -> str | None:
@@ -225,6 +237,14 @@ class Site:
         self.css = css
         self.packages = list(packages)
         self.public_docs: list[Tpl] = []  # documents that render at least one public page
+        self.auth_views = auth_views(self.code)
+        live = [t for t in self.tpls if not (t.email or t.nonsite)]
+        # the project shows it cares about descriptions / social cards somewhere: a page without them is a gap, not a
+        # minimal page that never meant to carry them
+        self.desc_intent = any(DESC_INTENT_RE.search(t.text) for t in live) or any(
+            re.search(r"ViewData\[\s*\"(?:Meta)?Description\"|ViewBag\.(?:Meta)?Description|(?:res\.render|view)\([^;]{0,400}?"
+                      r"\b(?:meta[_-]?|page[_-]?)?description['\"]?\s*(?:=>|:)", c[2], re.S) for c in self.code)
+        self.og_intent = any(re.search(r"(?i)(?:property|name)\s*=\s*[\"'](?:og|twitter):", t.text) for t in live)
         self.layout_of: dict[int, Tpl] = {}
         self.contrib_of: dict[int, dict] = {}
         self.consumers: dict[int, list[Tpl]] = {}
@@ -461,7 +481,14 @@ class Site:
         return False
 
     def private(self, page: Tpl, doc: Tpl) -> bool:
-        return bool(PRIVATE_RE.search(page.lrel) or PRIVATE_RE.search(doc.lrel)) or self.razor_authorized(page)
+        return bool(PRIVATE_RE.search(page.lrel) or PRIVATE_RE.search(doc.lrel)) or self.razor_authorized(page) or \
+            page.name.lower() in self.auth_views or doc.name.lower() in self.auth_views
+
+    def tpl_private(self, t: Tpl) -> bool:
+        """A template that only renders private / not-for-search pages (its own path, layout, auth, or intent)."""
+        root = self.root_doc(t) or t
+        return self.private(t, root) or bool(INTENT_NOINDEX_RE.search(t.lrel)) or \
+            bool(INTENT_TEXT_RE.search(t.text)) or bool(PRIVATE_RE.search(root.lrel))
 
     def site_page(self, page: Tpl, doc: Tpl) -> bool:
         if page.email or doc.email or page.nonsite or doc.nonsite:
@@ -565,7 +592,8 @@ class Site:
                 continue
             relevant["site"].append(child)
             private = self.private(page, doc) or (spa is not None and spa["private"])
-            intentional = private or bool(INTENT_NOINDEX_RE.search(page.lrel))
+            intentional = private or bool(INTENT_NOINDEX_RE.search(page.lrel)) or bool(INTENT_TEXT_RE.search(
+                page.text if page is not doc else doc.text))
             private = intentional  # error / search / thank-you pages are not meant to be found: no description needed
             noindex_tags = []
             for mm in META_RE.finditer(head.text):
@@ -626,7 +654,8 @@ class Site:
                     issues.setdefault(("SEO_TITLE_LENGTH", src.rel, src.line(pos), str(len(v))), []).append(child)
         desc = metas.get("description")
         if desc is None:
-            if not head.unknown and not managed:
+            if not head.unknown and not managed and (self.desc_intent or spa is not None or
+                                                     any(k.startswith("og:") for k in metas)):
                 issues.setdefault(("SEO_NO_META_DESCRIPTION", doc.rel, head_line, "missing"), []).append(child)
         else:
             off, content = desc
@@ -642,7 +671,9 @@ class Site:
                     issues.setdefault(("SEO_DESCRIPTION_LENGTH", src.rel, src.line(pos), str(len(v))), []).append(child)
         social = [k for k in metas if k.startswith(("og:", "twitter:"))]
         image = any(k in metas for k in ("og:image", "og:image:url", "og:image:secure_url", "twitter:image"))
-        if not head.unknown and not managed and (not social or not image):
+        shareable = spa is not None or self.og_intent or bool(SHAREABLE_RE.search((child or doc).lrel)) or \
+            bool(re.search(r"(?i)og:type", (child or doc).text))
+        if not head.unknown and not managed and (not social or not image) and shareable:
             issues.setdefault(("SEO_NO_OPENGRAPH", doc.rel, head_line, "missing" if not social else "no og:image"),
                               []).append(child)
 
@@ -650,6 +681,9 @@ class Site:
         for (rule, rel, line, kind), affected in issues.items():
             src = self.by_rel.get(rel.lower(), doc)
             pool = relevant["site"] if rule in {"SEO_NO_VIEWPORT"} else relevant["public"]
+            if rule == "SEO_NO_OPENGRAPH":  # only the pages meant to be shared count
+                pool = [c for c in pool if c is None or self.og_intent or SHAREABLE_RE.search(c.lrel) or
+                        re.search(r"(?i)og:type", c.text)]
             if src is not doc and src not in [c for c in affected if c is not None] or rule == "SEO_NOINDEX":
                 add(src, line, rule, kind)  # comes from a child / partial (or a tag): its own line
                 continue
@@ -696,12 +730,17 @@ class Site:
                         if comp is not None:
                             walk(comp, depth + 1)
 
+            page = files[1] if len(files) > 1 else files[0]
+            if self.tpl_private(page) or (len(files) > 1 and self.tpl_private(files[0])):
+                continue  # private / not-for-search page: heading structure is not a search issue there
             for f in files:
                 walk(f, 0)
             top, sect = [], []
             for f in allf:
-                for line, sectioned in h1s(f):
-                    (sect if sectioned else top).append((f, line))
+                for line, kind in h1s(f):
+                    if kind in {"article", "aside"}:
+                        continue  # its own sectioning context (repeated posts, sidebars)
+                    (sect if kind else top).append((f, line))
             involved = top if len(top) > 1 else (top + sect if len(sect) == 1 and top else [])
             if len(involved) < 2:
                 continue
@@ -716,10 +755,50 @@ class Site:
     # ---------------------------------------------------------- per tag
     def _tags(self, t: Tpl, add):
         from .seo import img_issues, canonical_issues
-        for line, rule, detail in img_issues(t.text, self.css):
-            add(t, line, rule, detail)
+        if not self.tpl_private(t):  # page-experience scores only matter for pages search engines rank
+            for line, rule, detail in img_issues(t.text, self.css):
+                add(t, line, rule, detail)
         for line, rule, detail in canonical_issues(t.text):
             add(t, line, rule, detail)
+
+
+AUTH_MW_RE = re.compile(r"(?i)\b(?:requireAuth\w*|ensureAuth\w*|isAuth\w*|isLoggedIn|requireLogin|loggedIn|"
+                        r"authenticate\w*|requireUser|requireAdmin|isAdmin|checkAuth|protect(?:ed)?|"
+                        r"passport\.authenticate)\b")
+
+
+def auth_views(code) -> set[str]:
+    """Names of views rendered only behind authentication (Laravel auth middleware groups / controllers, Express routes
+    with an auth middleware). Lower-case last path part of the view name."""
+    out: set[str] = set()
+
+    def name(v: str) -> str:
+        return re.split(r"[./]", v.strip())[-1].lower()
+
+    for _, rel, text in code:
+        low = rel.lower()
+        if low.endswith(".php"):
+            for m in re.finditer(r"middleware\(\s*\[?[^)]*['\"](?:auth|verified|admin)[\w:,'\" ]*\]?\s*\)", text):
+                body = text[m.end():m.end() + 6000]
+                g = re.search(r"->group\(\s*function\s*\([^)]*\)\s*\{", body[:200])
+                if g:  # route group: up to its closing brace
+                    depth, i = 1, g.end()
+                    while i < len(body) and depth:
+                        depth += {"{": 1, "}": -1}.get(body[i], 0)
+                        i += 1
+                    seg = body[g.end():i]
+                elif "__construct" in text[max(0, m.start() - 300):m.start()]:
+                    seg = text  # controller-wide auth middleware
+                else:
+                    seg = body[:300]
+                for v in re.findall(r"(?:\bview\(|Route::view\([^,]+,)\s*['\"]([\w./-]+)['\"]", seg):
+                    out.add(name(v))
+        elif low.endswith((".js", ".ts", ".mjs", ".cjs")):
+            for m in re.finditer(r"\.(?:get|post|all|use)\(\s*['\"`][^'\"`]*['\"`]\s*,([^\n]*)", text):
+                if AUTH_MW_RE.search(m.group(1)):
+                    for v in re.findall(r"res\.render\(\s*['\"`]([\w./-]+)", text[m.start():m.start() + 1500])[:1]:
+                        out.add(name(v))
+    return out
 
 
 def _common(a: str, b: str) -> str:
@@ -795,23 +874,28 @@ COND_ATTR_RE = re.compile(r"(?i)\b(?:v-if|v-else(?:-if)?|v-show|\*ngIf|x-if|x-sh
 TAG_RE = re.compile(r"<(/?)([A-Za-z][\w:.-]*)(?=[\s/>])")
 
 
-def h1s(t: Tpl) -> list[tuple[int, bool]]:
-    """(line, inside article/section/aside/nav) of the <h1> tags of a file's body that render together."""
+def h1s(t: Tpl) -> list[tuple[int, str]]:
+    """(line, innermost sectioning element: article / section / aside / nav / "") of the <h1> tags of a file's body
+    that render together."""
     text = t.text
     start = t.head[1] if t.head else 0
-    depth: dict[str, int] = {}
-    found: list[tuple[int, int, bool]] = []
+    stack: list[str] = []
+    found: list[tuple[int, int, str]] = []
     for m in TAG_RE.finditer(text, start):
         tag = m.group(2).lower()
         if tag in SECTIONING:
-            depth[tag] = max(0, depth.get(tag, 0) + (-1 if m.group(1) else 1))
+            if not m.group(1):
+                stack.append(tag)
+            elif tag in stack:
+                del stack[len(stack) - 1 - stack[::-1].index(tag)]
         elif tag == "h1" and not m.group(1):
             end = text.find(">", m.end())
             attrs = text[m.end():end if end != -1 else m.end()]
             if COND_ATTR_RE.search(attrs) or re.search(r"(?i)\b(?:sr-only|visually-hidden|screen-reader)", attrs):
                 continue
-            found.append((m.start(), t.line(m.start()), any(depth.values())))
-    out: list[tuple[int, bool]] = []
+            found.append((m.start(), t.line(m.start()), next((x for x in stack if x in {"article", "aside"}), stack[-1] if stack
+                                                              else "")))
+    out: list[tuple[int, str]] = []
     prev = None
     for pos, line, sect in found:
         if prev is not None and ELSE_RE.search(text[prev:pos]):

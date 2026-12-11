@@ -200,28 +200,40 @@ def img_issues(text: str, css: str = "") -> list[tuple[int, str, str]]:
         justified = before.endswith(("-->", "*@", "--}}", "%>", "*/")) and re.search(
             r"(?i)(?:^|\n)[ \t]*(?:<!--|@\*|\{\{--|<%#|/\*)(?:(?!-->|\*@|--\}\}).){0,200}(?:legacy|compat|fallback|e-?mail|"
             r"required|must (?:be|stay)|transparen|print|outlook|old browsers)[^<]*$", before, re.S)
-        if not _bound(attrs, "src") and LEGACY_IMG_RE.search(src.strip()) and \
-                not (picture_depth and picture_modern[-1]) and not src.strip().lower().startswith("data:") and \
-                not re.search(r"(?i)srcset\s*=.*\.(?:webp|avif)", attrs) and not justified:
-            out.append((line, "SEO_IMG_LEGACY_FORMAT", f"<img src=\"{src.strip()[:80]}\">"))
         has_w = attr(attrs, "width") is not None or re.search(r"(?i)(?:^|\s)(?::|\[)width\b", attrs)
         has_h = attr(attrs, "height") is not None or re.search(r"(?i)(?:^|\s)(?::|\[)height\b", attrs)
-        styled = re.search(r"(?i)aspect-ratio|(?:^|[\s;\"'])height\s*:", attr(attrs, "style") or "")
+        styled = re.search(r"(?i)aspect-ratio|(?:^|[\s;\"'])(?:height|width)\s*:", attr(attrs, "style") or "")
         spread = re.search(r"\{\s*\.\.\.|v-bind\s*=|\$attributes", attrs)
         tw = re.search(r"(?:^|\s)(?:aspect-[\w\[\]/.-]+|size-[\w\[\]/.-]+)", cls) or \
             (re.search(r"(?:^|\s)w-[\w\[\]/.-]+", cls) and re.search(r"(?:^|\s)h-[\w\[\]/.-]+", cls))
-        css_sized = any(c in sized for c in cls.split())
-        if not (has_w and has_h) and not styled and not spread and not tw and not css_sized:
+        css_sized = any(c in sized for c in cls.split()) or any(
+            k[4:] and re.search(rf"class\s*=\s*[\"'][^\"']*\b{re.escape(k[4:])}\b", text) for k in sized if k.startswith("img@"))
+        unsized = not (has_w and has_h) and not styled and not spread and not tw and not css_sized
+        # legacy format only on an image that is also unsized: a sized jpg is a fine, deliberate choice on most sites
+        if unsized and not _bound(attrs, "src") and LEGACY_IMG_RE.search(src.strip()) and \
+                not (picture_depth and picture_modern[-1]) and not src.strip().lower().startswith("data:") and \
+                not re.search(r"(?i)srcset\s*=.*\.(?:webp|avif)", attrs) and not justified:
+            out.append((line, "SEO_IMG_LEGACY_FORMAT", f"<img src=\"{src.strip()[:80]}\">"))
+        if unsized:
             out.append((line, "SEO_IMG_NO_SIZE", "<img> without width and height"))
     return out
 
 
 def _sized_classes(css: str) -> set[str]:
+    """Classes whose images get their box from CSS; "img" when a rule sizes images by element (`.card img`, `img`)."""
     out: set[str] = set()
     for m in re.finditer(r"([^{}]+)\{([^{}]*)\}", css):
         body = m.group(2).lower()
-        if "aspect-ratio" in body or re.search(r"(?:^|[\s;])height\s*:", body):
-            out |= set(re.findall(r"\.([\w-]+)", m.group(1)))
+        fixed_h = "aspect-ratio" in body or re.search(r"(?:^|[\s;{])(?:height|block-size)\s*:\s*(?!auto|inherit|initial)", body)
+        fixed_any = fixed_h or re.search(r"(?:^|[\s;{])(?:width|inline-size)\s*:\s*(?!auto|100%|inherit|initial)", body)
+        sel = m.group(1)
+        if fixed_any:
+            out |= set(re.findall(r"\.([\w-]+)", sel))
+        if fixed_h:  # `.gallery img { aspect-ratio: 4/3 }`: a reset like `img { height: auto }` is not
+            for part in sel.split(","):
+                mm = re.search(r"(?i)(?:^|\s|>)(?:\.([\w-]+)[^,]*?\s+|)img\b[^\s]*\s*$", part.strip())
+                if mm:
+                    out.add("img@" + (mm.group(1) or ""))
     return out
 
 
@@ -396,8 +408,11 @@ def code_issues(rel: str, text: str) -> list[tuple[int, str, str]]:
                 url = um.group(2)
                 if not LOCAL_URL_RE.search(url):
                     continue
+                ctx = "\n".join(lines[max(0, i - 6):i])
                 if [u for u in URL_IN_TEXT_RE.findall(ln) if not LOCAL_URL_RE.search(u)] or \
-                        _dev_only(text, starts[i - 1] + um.start()):
+                        _dev_only(text, starts[i - 1] + um.start()) or \
+                        re.search(r"(?i)\b(?:dev|develop|development|local|test|testing|staging)\b\W{0,3}\s*(?::|=>|=|\{|\))",
+                                  ctx + "\n" + ln[:um.start()]):
                     continue  # ternary / env branch: the dev value next to the production one
                 out.append((i, "SEO_CANONICAL_LOCAL", f"canonical = {url[:80]}"))
                 break
@@ -498,11 +513,11 @@ def _site_files(roots: list[Path], walked: list[Path], anchors: list[Tpl]) -> li
                         "serve a different robots.txt per environment).", 0.9, r, i)
             elif k == "sitemap":
                 sitemap_line = True
-        if not sitemap_line:
+        if not sitemap_line and has["sitemap"]:  # a sitemap exists but robots does not point to it
             add("SEO_SITEMAP_NOT_IN_ROBOTS", "robots.txt without a Sitemap: line", "crawlers are not told where "
                 "the sitemap is", "search engine discovery",
                 "Add `Sitemap: https://your-site/sitemap.xml` to robots.txt.", 0.6, r, 1)
-        else:
+        elif sitemap_line:
             has["sitemap"] = True  # advertised at an absolute URL: generated elsewhere
     # Absence rules only for a curated public site that already ships robots.txt or a sitemap: without either, the
     # files may come from the host / CDN and a missing file has no line to point at.
