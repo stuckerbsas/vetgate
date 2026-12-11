@@ -76,8 +76,73 @@ def _self_call(fn, name: str, src: bytes):
     return None
 
 
+def _own_awaits(fn) -> bool:
+    """An await in fn's own body (not in a nested function)."""
+    stack = list(fn.children)
+    while stack:
+        c = stack.pop()
+        if c.type == "await_expression":
+            return True
+        if c.type not in FUNCTION_LIKE:
+            stack.extend(c.children)
+    return False
+
+
+def _async_callback_awaits(call, src: bytes) -> bool:
+    args = call_args(call)
+    return bool(args) and args[0].type in {"arrow_function", "function_expression"} and \
+        node_text(args[0], src).lstrip().startswith("async") and _own_awaits(args[0])
+
+
+def _in_async_fn(node, src: bytes) -> bool:
+    fn = enclosing(node, FUNCTION_LIKE)
+    if fn is None:
+        return False
+    if fn.type == "method_definition":
+        return any(c.type == "async" for c in fn.children)
+    return node_text(fn, src).lstrip().startswith("async")
+
+
+def _catches_everything(fn) -> bool:
+    """The whole body is one try/catch whose catch never rethrows: the returned promise cannot reject."""
+    body = fn.child_by_field_name("body")
+    stmts = [c for c in body.named_children if c.type != "comment"] if body is not None else []
+    if len(stmts) != 1 or stmts[0].type != "try_statement":
+        return False
+    h = stmts[0].child_by_field_name("handler")
+    return h is not None and not any(c.type == "throw_statement" for c in iter_nodes(h))
+
+
+PROMISE_TYPE_RE = re.compile(r"=>\s*Promise\s*<")
+
+
+def _promise_names(root, src: bytes) -> set[str]:
+    """Names this file proves return a promise: async functions / methods / arrow constants, and parameters or
+    fields typed `(...) => Promise<T>`."""
+    out = set()
+    for n in iter_nodes(root):
+        t = n.type
+        if t in {"function_declaration", "method_definition"} and any(c.type == "async" for c in n.children):
+            nm = n.child_by_field_name("name")
+            if nm is not None and not _catches_everything(n):
+                out.add(node_text(nm, src))
+        elif t == "variable_declarator":
+            v, nm = n.child_by_field_name("value"), n.child_by_field_name("name")
+            if v is not None and nm is not None and nm.type == "identifier" and \
+                    v.type in {"arrow_function", "function_expression"} and node_text(v, src).lstrip().startswith("async") \
+                    and not _catches_everything(v):
+                out.add(node_text(nm, src))
+        elif t in {"required_parameter", "optional_parameter", "public_field_definition", "property_signature"}:
+            ty = n.child_by_field_name("type")
+            nm = n.child_by_field_name("pattern") or n.child_by_field_name("name")
+            if ty is not None and nm is not None and PROMISE_TYPE_RE.search(node_text(ty, src)):
+                out.add(node_text(nm, src))
+    return out
+
+
 def analyze(root, src: bytes, focuses: list[str], **_) -> list[dict]:
     out: list[dict] = []
+    promise_names = None
     for n in iter_nodes(root):
         t = n.type
         if "quality" in focuses and t in FUNCTION_LIKE:
@@ -104,6 +169,24 @@ def analyze(root, src: bytes, focuses: list[str], **_) -> list[dict]:
                     out.append(_f("PROMISE_WITHOUT_CATCH", n, "nodejs-practices", source=".then(...) with no .catch()",
                                   guard="rejection not handled", sink="unhandled promise rejection",
                                   reason="An unhandled rejection crashes the process (Node 15+) or silently loses the error. Add .catch or await in try/catch."))
+                if name == "forEach" and _async_callback_awaits(n, src):
+                    out.append(_f("ASYNC_FOREACH", n, "nodejs-practices", source="forEach(async (...) => { await ... })",
+                                  guard="forEach ignores the promises its callback returns",
+                                  sink="unawaited work and unhandled rejections",
+                                  reason="The caller continues before the work finishes and a rejection is unhandled "
+                                         "(it crashes Node 15+). Use a for-of loop with await, or await Promise.all(items.map(fn))."))
+                if n.parent is not None and n.parent.type == "expression_statement" and _in_async_fn(n, src):
+                    if promise_names is None:
+                        promise_names = _promise_names(root, src)
+                    fnode = n.child_by_field_name("function")
+                    if recv in {"", "this"} and name in promise_names and fnode is not None and \
+                            fnode.type != "await_expression":  # TS reads `await f<T>(x)` as a call on the await
+                        out.append(_f("FLOATING_PROMISE", n, "nodejs-practices", source=f"{name}(...) not awaited",
+                                      guard="promise-returning call with no await, return, void or .catch",
+                                      sink="unhandled promise rejection",
+                                      reason="A rejection is never observed (it crashes Node 15+) and the response "
+                                             "is sent before the work finishes. await it, or mark a deliberate "
+                                             "fire-and-forget with void and a .catch that logs."))
                 if name == "exit" and recv == "process" and _in_handler(n, src):
                     out.append(_f("PROCESS_EXIT_IN_HANDLER", n, "nodejs-practices", source="process.exit() in a request handler",
                                   guard="request input can stop the server", sink="service availability",

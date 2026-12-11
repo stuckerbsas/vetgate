@@ -1,9 +1,12 @@
 // FIXTURE-RULES: ASYNC_NO_TRY_CATCH
-// Express 4 with no async error wrapper: a rejected await never reaches the error middleware.
+// No package.json pins Express 4 here (the fixture walk sees the vetgate repo): the Express version is unknown, and
+// Express 5 forwards a rejected await to the error middleware, so nothing is reported (r1-err). With "express": "^4"
+// in package.json the first handler is reported: tests/test_projectfacts.py::test_express_version_in_package_json.
 const express = require("express");
 const router = express.Router();
 
-router.post("/invoices", async (req, res) => { // EXPECT: ASYNC_NO_TRY_CATCH
+// QUIET: Express version unknown
+router.post("/invoices", async (req, res) => {
   const invoice = await billing.create(req.body);
   res.status(201).json(invoice);
 });

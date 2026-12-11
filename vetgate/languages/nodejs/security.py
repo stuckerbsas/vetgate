@@ -1775,6 +1775,29 @@ def _handler_error_param(node, ctx: Ctx):
     return None
 
 
+INSTANCEOF_RE = re.compile(r"\b([\w$]+)\s+instanceof\s+([\w$.]+)")
+
+
+def _domain_error_4xx(call, ename, ctx: Ctx) -> bool:
+    """A specific (domain / validation) error narrowed with instanceof and answered with an explicit 4xx: its message
+    is meant for the client (errdetail.py). `ename` None: any instanceof test on the way up."""
+    from ...errdetail import client_error_4xx, specific_types
+    if not client_error_4xx(node_text(call, ctx.src)):
+        return False
+    types, p = [], call.parent
+    while p is not None and p.type not in FUNCTION_LIKE:
+        if p.type == "if_statement":
+            cond = p.child_by_field_name("condition")
+            types += [t for v, t in INSTANCEOF_RE.findall(node_text(cond, ctx.src) if cond is not None else "")
+                      if ename is None or v == ename]
+        if p.type == "catch_clause":  # `if (!(err instanceof X)) throw err;` earlier in the catch narrows it too
+            body = node_text(p.child_by_field_name("body"), ctx.src)
+            types += re.findall(r"if\s*\(\s*!\s*\(\s*[\w$]+\s+instanceof\s+([\w$.]+)\s*\)\s*\)\s*\{?\s*throw\b", body)
+            break
+        p = p.parent
+    return specific_types([t.split(".")[-1] for t in types])
+
+
 def rule_exception_leak(node, ctx: Ctx, out):
     if node.type == "catch_clause":
         param = node.child_by_field_name("parameter")
@@ -1801,6 +1824,8 @@ def rule_exception_leak(node, ctx: Ctx, out):
         if full or msg:
             cond = enclosing(n, {"if_statement", "ternary_expression"})
             if cond is not None and DEV_GUARD_RE.search(node_text(cond, ctx.src)[:200]):
+                continue
+            if not full and _domain_error_4xx(n, ename, ctx):
                 continue
             out.append(_f("EXCEPTION_DETAILS_IN_RESPONSE", n, "medium" if full else "low",
                           source=(f"error '{ename}'.stack returned to the client" if full
@@ -1833,12 +1858,16 @@ def rule_exception_flow(node, ctx: Ctx, out):
     for a in call_args(node):
         w, f = ctx.taint._value(a, taint, set(), "err")
         for o in [w] + list(f.values()):
-            if o and (best is None or ("error stack" in o and "error stack" not in best)):
+            # error-derived origins only: the "err" walk also returns request data (searchParams.get), which is not
+            # an exception detail (r1-err)
+            if o and "error" in o and (best is None or ("error stack" in o and "error stack" not in best)):
                 best = o
     if best is None:
         return
     cond = enclosing(node, {"if_statement", "ternary_expression"})
     if cond is not None and DEV_GUARD_RE.search(node_text(cond, ctx.src)[:200]):
+        return
+    if "error stack" not in best and _domain_error_4xx(node, None, ctx):
         return
     out.append(_f("EXCEPTION_DETAILS_IN_RESPONSE", node, "medium" if "error stack" in best else "low",
                   source=f"{best} returned to the client", guard="internal error details in HTTP response",

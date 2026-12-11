@@ -305,8 +305,11 @@ def analyze_practices(root, src: bytes, focuses: list[str], thresholds: dict | N
             if name in MUTATING | {"get", "all", "use"} and ROUTER_RE.match(recv) and \
                     any(c.type == "await_expression" for c in inner) and not any(c.type == "try_statement" for c in inner):
                 if not project_safe:
+                    # r1-err: only Express 4 loses a rejected await (Express 5, the npm default since 2025, forwards it
+                    # to the error middleware). The version is knowable only from a package.json in the walked project:
+                    # unknown (no manifest, hook / --diff scope, lone file) counts as handled, like the C# rule.
                     from ...projectfacts import proves_fact
-                    project_safe.append(proves_fact(path, "js_async_errors"))
+                    project_safe.append(proves_fact(path, "js_async_errors") or not proves_fact(path, "js_express4"))
                 if project_safe[0]:
                     continue
                 out.append(_f("ASYNC_NO_TRY_CATCH", n, "low", "nodejs-quality", source=f"async {recv}.{name} handler",

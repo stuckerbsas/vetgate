@@ -2,6 +2,8 @@
 
 DEBUG_CONSOLE_OUTPUT  var_dump / print_r / var_export (without return=true) / dd / dump / debug_zval_dump
 EMPTY_CATCH_BLOCK     catch (...) { } with no statement and no comment
+ERROR_SUPPRESSED_CALL @mail(...) / @file_put_contents(...) as a bare statement: the failure is hidden and the result
+                      that would report it is thrown away (cleanup calls such as @unlink / @mkdir are quiet)
 SELF_RECURSION        a function or method that calls itself
 OVERLONG_METHOD       own body over overlong_method_lines (default 80) lines; branch density is HIGH_COMPLEXITY
 """
@@ -10,6 +12,10 @@ from ...thresholds import get as threshold
 from .common import CALL_TYPES, FUNCTION_LIKE, call_args, call_name, enclosing, iter_nodes, line_of, node_text
 
 _CLOSURES = {"arrow_function", "anonymous_function", "anonymous_function_creation_expression"}  # callbacks belong to their parent
+# calls whose failure means lost work (a mail, a write, a webhook, an upload); cleanup and setup calls are not listed
+SUPPRESSED_IO_FUNCS = {"mail", "file_get_contents", "file_put_contents", "fwrite", "fputs", "copy", "rename",
+                       "move_uploaded_file", "fsockopen", "curl_exec", "stream_socket_client", "ftp_put", "ftp_get",
+                       "fopen", "socket_write", "socket_send", "imap_mail", "mb_send_mail"}
 DEBUG_FUNCS = {"var_dump", "print_r", "var_export", "dd", "dump", "debug_zval_dump", "ddd", "debug_print_backtrace"}
 
 
@@ -54,6 +60,16 @@ def analyze(root, src: bytes, focuses: list[str], thresholds: dict | None = None
                                      "or use a PSR-3 logger."))
         if "quality" not in focuses:
             continue
+        if t == "error_suppression_expression" and n.parent is not None and n.parent.type == "expression_statement":
+            inner = next((c for c in n.named_children), None)
+            fname = call_name(inner, src)[1].lower().lstrip("\\") if inner is not None and \
+                inner.type == "function_call_expression" else ""
+            if fname in SUPPRESSED_IO_FUNCS:
+                out.append(_f("ERROR_SUPPRESSED_CALL", n, "php-quality", source=f"@{fname}(...) result discarded",
+                              guard="@ hides the warning and nothing checks the return value",
+                              sink="silent failure (mail / write / remote call lost)",
+                              reason="The operation can fail with no trace. Drop the @, check the return value "
+                                     "(=== false) and log or throw."))
         if t == "catch_clause":
             body = n.child_by_field_name("body")
             if body is not None and not body.named_children:

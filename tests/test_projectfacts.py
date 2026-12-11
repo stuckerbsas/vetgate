@@ -79,6 +79,17 @@ def test_express_version_in_package_json(git_project, pkg, quiet):
     assert (not _async_hits(route)) is quiet
 
 
+def test_express_version_unknown_is_quiet(git_project):
+    """No package.json pins Express 4: Express 5 (npm default) forwards rejections, so the version is unknown (r1-err)."""
+    route = git_project / "routes.js"
+    route.write_text(ROUTE_JS)
+    assert not _async_hits(route)
+    (git_project / "package.json").write_text('{"dependencies": {"cors": "^2.8.5"}}')
+    assert not _async_hits(route)
+    (git_project / "package.json").write_text('{"dependencies": {"express": "~4.21.0"}}')
+    assert _async_hits(route)
+
+
 def test_express_async_errors_in_another_file(git_project):
     (git_project / "package.json").write_text('{"dependencies": {"express": "^4.18.2"}}')
     route = git_project / "routes.js"
@@ -92,8 +103,12 @@ def test_cs_global_exception_handler_quiets_actions_only(git_project):
     ctl = git_project / "Controllers" / "OrdersController.cs"
     ctl.parent.mkdir()
     ctl.write_text(ACTION_CS)
-    assert len(_async_hits(ctl)) == 1  # the "{" of the route template no longer hides the action
-    (git_project / "Program.cs").write_text('var app = builder.Build();\napp.UseExceptionHandler("/error");\n')
+    assert not _async_hits(ctl)  # no host in the tree (a slice / class library): the handler lives elsewhere (r1-err)
+    (git_project / "Program.cs").write_text('var builder = WebApplication.CreateBuilder(args);\nvar app = builder.Build();\n'
+                                            'app.MapControllers();\napp.Run();\n')
+    assert len(_async_hits(ctl)) == 1  # host visible, no handler; the "{" of the route template does not hide the action
+    (git_project / "Program.cs").write_text('var builder = WebApplication.CreateBuilder(args);\nvar app = builder.Build();\n'
+                                            'app.UseExceptionHandler("/error");\n')
     assert not _async_hits(ctl)
     worker = git_project / "Worker.cs"
     worker.write_text("public class Worker : BackgroundService\n{\n"
