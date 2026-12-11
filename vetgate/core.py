@@ -3,7 +3,14 @@ import re
 import sys
 from pathlib import Path
 
-SEVERITY_RANK = {"low": 1, "medium": 2, "high": 3}
+SEVERITY_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3}
+# "info": informational only. Shown in the full report (text / json / sarif) whenever low findings are, never in the
+# agent-facing outputs (post-edit hook, --format compact), never counted in total_findings, never fails a run.
+INFO = "info"
+
+
+def is_info(f: dict) -> bool:
+    return f.get("severity") == INFO
 IGNORED_DIRS = {"bin", "obj", ".git", "node_modules", "Migrations", "TestResults", "vendor", "dist", "build",
                 ".venv", "venv", "__pycache__", "fixtures", ".yarn", ".next", ".nuxt", ".output",
                 "coverage", "storybook-static", ".turbo", ".svelte-kit", "bower_components"}
@@ -198,7 +205,9 @@ def finalize(path: Path, findings: list[dict], min_severity: str, source: bytes 
              disabled: set[str] | None = None, strict_ignores: bool = False) -> list[dict]:
     """Dedupe by (line, rule) keeping the most severe, apply threshold, suppressions and disabled rules.
     `strict_ignores`: ignores without a reason do not suppress and are reported as IGNORE_WITHOUT_REASON."""
+    # info findings travel with the low ones: kept whenever the threshold lets low through
     min_rank = SEVERITY_RANK[min_severity]
+    info_ok = SEVERITY_RANK[min_severity] <= SEVERITY_RANK["low"]
     supp = suppressions(source, strict_ignores)
     if strict_ignores:
         findings = list(findings) + unreasoned_ignores(source)
@@ -206,7 +215,8 @@ def finalize(path: Path, findings: list[dict], min_severity: str, source: bytes 
     seen, kept = set(), []
     for f in sorted(findings, key=lambda f: (f["line"], f["rule"], -SEVERITY_RANK[f["severity"]])):
         key = (f["line"], f["rule"])
-        if key in seen or SEVERITY_RANK[f["severity"]] < min_rank or f["rule"] in disabled:
+        if key in seen or (not info_ok if is_info(f) else SEVERITY_RANK[f["severity"]] < min_rank) \
+                or f["rule"] in disabled:
             continue
         seen.add(key)
         locked = f.pop("unsuppressible", False)
@@ -392,12 +402,14 @@ def render_compact(results: list[dict]) -> str:
     lines = []
     for r in results:
         for f in r["findings"]:
+            if is_info(f):  # agent-facing: informational findings never nag the agent
+                continue
             src = f" src={short(f['source'], 50)}" if f.get("source") else ""
             lines.append(f"{f['file']}:{f['line']} {f['severity'][0].upper()} {f['rule']}{src} | {short(f.get('guard') or '', 80)}")
     return "\n".join(lines) if lines else "OK"
 
 
-SARIF_LEVEL = {"high": "error", "medium": "warning", "low": "note"}
+SARIF_LEVEL = {"high": "error", "medium": "warning", "low": "note", "info": "note"}
 
 
 def _sarif_uri(file: str) -> str:
@@ -434,7 +446,7 @@ def render_sarif(results: list[dict], tool_version: str = "0.1.0") -> dict:
                     "artifactLocation": {"uri": _sarif_uri(f["file"])},
                     "region": {"startLine": f["line"]},
                 }}],
-                "properties": {"confidence": f["confidence"], "engine": f["engine"]},
+                "properties": {"confidence": f["confidence"], "engine": f["engine"], "severity": f["severity"]},
             })
     return {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",

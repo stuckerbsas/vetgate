@@ -354,6 +354,14 @@ def _low(rule: str, line: int, source: str, guard: str, sink: str, reason: str, 
     return f
 
 
+def _info(rule: str, line: int, source: str, guard: str, sink: str, reason: str, module: str) -> dict:
+    """Informational heuristic (owner decision, 0.15): full report only, never shown to the agent by the hook,
+    never counted or failing. `escalate` stays only for the one-per-file dedupe in analyze_units."""
+    f = _low(rule, line, source, guard, sink, reason, module)
+    f["severity"] = "info"
+    return f
+
+
 def _label(unit: Unit) -> str:
     return unit.name or (unit.context.split() or ["?"])[0]
 
@@ -534,7 +542,7 @@ def auth_no_rate_limit(unit: Unit, file_text: str, lang: str, module: str, decla
     if lang == "csharp":
         for i, ln in enumerate(lines):
             if LOCKOUT_OFF_RE.search(ln):
-                return [_low("AUTH_NO_RATE_LIMIT", unit.line + i, ln.strip(), "lockoutOnFailure: false",
+                return [_info("AUTH_NO_RATE_LIMIT", unit.line + i, ln.strip(), "lockoutOnFailure: false",
                              "login", "Pass lockoutOnFailure: true so repeated wrong passwords lock the account.",
                              module)]
     words = " ".join(tokens(unit.name + " " + unit.context))
@@ -556,7 +564,7 @@ def auth_no_rate_limit(unit: Unit, file_text: str, lang: str, module: str, decla
     if _nothing_to_guess(unit, words, file_text, lang, path):
         return []
     i = _first_code_line(unit)
-    return [_low("AUTH_NO_RATE_LIMIT", unit.line + i, f"login endpoint '{_label(unit)}'",
+    return [_info("AUTH_NO_RATE_LIMIT", unit.line + i, f"login endpoint '{_label(unit)}'",
                  "no rate limit, throttle or lockout visible", "login / password reset",
                  "Rate-limit this endpoint per IP and account (or lock the account after failed attempts).",
                  module)]
@@ -612,7 +620,7 @@ HEURISTIC_RULES = {"AUTH_NO_RATE_LIMIT"}
 def yield_to(findings: list[dict]) -> list[dict]:
     """Drop a web finding when a rule it yields to already reports the same place at the same or a higher
     severity; strip the `_yield` marker."""
-    rank = {"low": 0, "medium": 1, "high": 2, "critical": 3}
+    rank = {"info": -1, "low": 0, "medium": 1, "high": 2, "critical": 3}
     by_rule: dict[str, list[tuple[int, int]]] = {}
     for f in findings:
         by_rule.setdefault(f["rule"], []).append((f["line"], rank.get(f.get("severity"), 0)))

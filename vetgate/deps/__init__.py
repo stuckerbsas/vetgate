@@ -17,7 +17,7 @@ from .osv import Client
 RULE = "DEPENDENCY_VULNERABLE"
 UNPINNED = "DEPENDENCY_UNPINNED"
 OSV_SEVERITY = {"CRITICAL": "high", "HIGH": "high", "MODERATE": "medium", "MEDIUM": "medium", "LOW": "low"}
-LOWER = {"high": "medium", "medium": "low", "low": "low"}
+LOWER = {"high": "medium", "medium": "low", "low": "low", "info": "info"}
 MAX_ADVISORIES_IN_REASON = 3
 
 

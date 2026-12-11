@@ -21,7 +21,7 @@ KEY_FILE_RE = re.compile(r"(?i)^[\w.-]+\.(?:pem|key)$")
 PRIVATE_KEY_RE = re.compile(rb"-----BEGIN (?!FAKE)[A-Z ]*PRIVATE KEY-----")
 TEST_DIR_RE = re.compile(r"(?i)^(?:tests?|specs?|__tests__|testdata|test-data|e2e)$|\.(?:unit|integration|smoke)?tests?$")
 SYMLINK_STUB_RE = re.compile(r"(?:\.{1,2}/)+[\w./-]*\.env[\w.-]*")
-RANK = {"low": 1, "medium": 2, "high": 3}
+RANK = {"info": 0, "low": 1, "medium": 2, "high": 3}
 MAX_BYTES = 1_000_000
 
 

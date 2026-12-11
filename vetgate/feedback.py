@@ -401,7 +401,7 @@ def stats(records: list[dict]) -> dict:
     marked = Counter(r["mark"] for r in records if r.get("mark"))
     return {
         "findings": len(records),
-        "by_severity": {k: by_sev.get(k, 0) for k in ("high", "medium", "low")},
+        "by_severity": {k: by_sev.get(k, 0) for k in ("high", "medium", "low", "info")},
         "by_outcome": {k: by_outcome.get(k, 0) for k in OUTCOMES},
         "marked": {"fp": marked.get("fp", 0), "tp": marked.get("tp", 0)},
         "blocking": len(blocking),
