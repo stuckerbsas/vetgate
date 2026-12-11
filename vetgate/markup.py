@@ -138,6 +138,9 @@ def perf_analyze(text: str, lang: str) -> list[dict]:
             typ = (_attr(attrs, "type") or "").lower()
             if not src or _attr(attrs, "defer") is not None or _attr(attrs, "async") is not None or "module" in typ:
                 continue
+            before = text[head.start(1):pos]
+            if before.rfind("<!--") > before.rfind("-->"):
+                continue  # inside a comment / IE conditional comment (legacy shim only old browsers load)
             out.append(_f("RENDER_BLOCKING_SCRIPT", line_of(pos), module, source=f"<script src=\"{src.strip()[:60]}\"> in <head>",
                           guard="no defer / async", sink="first paint",
                           reason="The browser stops parsing the page until this script downloads and runs; add "

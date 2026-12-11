@@ -920,7 +920,18 @@ public class SourceGuardTests
         var b = await _client.GetStringAsync("/v2/b");
         Assert.NotEqual(a, b);
     }
-}""", None),
+}""", None),    ("html", "views/layout.html", """<!DOCTYPE html>
+<html><head>
+<title>x</title>
+<!--[if lt IE 9]><script src="/vendor/html5shiv.js"><![endif]-->
+<script src="/js/app.js" defer></script>
+</head><body></body></html>""", None),
+    ("nodejs", "server.js", """
+const express = require('express');
+const app = express();
+app.use('/.well-known', express.static('.well-known'));
+app.use(express.static('public', { maxAge: '1y', immutable: true }));
+app.listen(3000);""", None),
 ]
 
 

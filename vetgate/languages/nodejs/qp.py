@@ -595,7 +595,9 @@ def analyze(root, src: bytes, focuses, path=None) -> list[dict]:
                 elif t == "call_expression" and (r, name) in PER_CALL_FACTORIES:
                     out.append(_per_call(n, "CLIENT_PER_REQUEST", f"{recv + '.' if recv else ''}{name}(...)"))
             if t == "call_expression" and "performance" in focuses and recv == "express" and name == "static" and \
-                    len(call_args(n)) == 1:
+                    len(call_args(n)) == 1 and not re.search(r"well-known", node_text(n.parent.parent, src)
+                                                             if n.parent is not None and n.parent.parent is not None else ""):
+                # (/.well-known files: protocol documents that must not be cached long)
                 out.append(_f("STATIC_ASSETS_NO_CACHE", n, "nodejs-performance", "express.static(dir) with default options",
                               "no maxAge / immutable cache headers", "repeat downloads of every asset",
                               "Browsers revalidate every asset on every page view. Serve fingerprinted assets with "
