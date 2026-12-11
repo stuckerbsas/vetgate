@@ -6,6 +6,13 @@ using System.Threading.Tasks;
 
 namespace VetGate.Fixtures;
 
+// The host is visible (WebApplication.CreateBuilder below) and registers no global exception handler, so the HTTP
+// handlers are reported. A tree without a host (a class library, a slice of an app) leaves them quiet (r1-err).
+public static class Program
+{
+    public static void Main(string[] args) => WebApplication.CreateBuilder(args).Build().Run();
+}
+
 public sealed class QualityVariants
 {
     private readonly HttpClient _http = new();

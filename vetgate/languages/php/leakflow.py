@@ -303,6 +303,17 @@ def _has_exception_source(root, src) -> bool:
     return False
 
 
+def _domain_exception_4xx(n, src) -> bool:
+    """Message of a specific (domain / validation) exception caught by type and answered with an explicit 4xx:
+    meant for the client (errdetail.py)."""
+    from ...errdetail import client_error_4xx, specific_types
+    c = enclosing(n, {"catch_clause"})
+    if c is None or not client_error_4xx(node_text(n, src)):
+        return False
+    ty = c.child_by_field_name("type")
+    return ty is not None and specific_types(node_text(ty, src).split("|"))
+
+
 def _exception_sinks(root, src, out):
     if not (_common.FLOW_EAGER or (_has_exception_var(root, src) and _has_exception_source(root, src))):
         return
@@ -343,6 +354,8 @@ def _exception_sinks(root, src, out):
             if _under_debug_guard(n, src):
                 continue
             deep = [d for d in descs if EXC_DEEP_RE.search(d)]
+            if not deep and _domain_exception_4xx(n, src):
+                break
             out.append(_f("EXCEPTION_DETAILS_IN_RESPONSE", n, "medium" if deep else "low",
                           source=(deep or descs)[0], guard="exception details sent to the client", sink=sink,
                           reason="Messages, file paths, traces and driver errors reveal internals to attackers. Log "

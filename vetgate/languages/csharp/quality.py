@@ -95,13 +95,21 @@ def _async_finding(n, what: str, kind: str) -> dict:
     )
 
 
+HOST_ROOT_RE = re.compile(r"\bWebApplication\s*\.\s*Create(?:Slim)?Builder\b|\bWebHost\s*\.\s*CreateDefaultBuilder\b|"
+                          r"\bConfigureWebHost(?:Defaults)?\b|\bUseStartup\s*<|\bvoid\s+Configure\s*\(\s*IApplicationBuilder\b")
+
+
 def _framework_handles(code: str, path) -> bool:
     if EXC_HANDLER_RE.search(code):
         return True
     # Decision 6.1 (2026-12-10): no project context (hook / --diff, lone file, no git, overrun walk) counts as handled,
     # since an ASP.NET Core app almost always has a global handler; only a walked project without one is reported.
-    from ...projectfacts import has_fact
-    return has_fact(path, "cs_exception_handler")
+    from ...projectfacts import has_fact, proves_fact
+    if not has_fact(path, "cs_exception_handler"):
+        # r1-err: "no handler" is only knowable where the host is visible. A tree without Program.cs / Startup
+        # (a class library, a slice of an app) registers its handler elsewhere: unknown counts as handled.
+        return not (HOST_ROOT_RE.search(code) or proves_fact(path, "cs_host_root"))
+    return True
 
 
 def analyze(root, src: bytes, code: str, thresholds: dict | None = None, path=None, **_) -> list[dict]:

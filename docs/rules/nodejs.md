@@ -45,7 +45,7 @@ server-generated multer location) is not request data, directly or through a hel
 | SELF_RECURSION | low | a function that calls itself (stack overflow on deep input) |
 | OVERLONG_METHOD, OVERLONG_FILE | low | quality: own body over 80 lines (line count only; nested functions and JSX components excluded), file over 500 lines |
 | DEEP_NESTING, HIGH_COMPLEXITY | low | quality: nesting over 4 levels, cyclomatic complexity over 15 ([performance.md](performance.md); defaults in `vetgate/thresholds.py`) |
-| DEBUG_CONSOLE_OUTPUT, SECURITY_BYPASS_TODO, EMPTY_CATCH_BLOCK, SYNC_IO_IN_HANDLER, PROMISE_WITHOUT_CATCH, PROCESS_EXIT_IN_HANDLER, DEPRECATED_BUFFER_CTOR, ASYNC_PROMISE_EXECUTOR | low | debug / quality / practices |
+| DEBUG_CONSOLE_OUTPUT, SECURITY_BYPASS_TODO, EMPTY_CATCH_BLOCK, SYNC_IO_IN_HANDLER, PROMISE_WITHOUT_CATCH, PROCESS_EXIT_IN_HANDLER, DEPRECATED_BUFFER_CTOR, ASYNC_PROMISE_EXECUTOR, ASYNC_FOREACH (`forEach(async ...)` with an await), FLOATING_PROMISE (a call to a function this file proves async, or a parameter typed `=> Promise<T>`, left as a bare statement in an async function: no await / return / void / .catch) | low | debug / quality / practices |
 
 Markup rules run on `.html .htm .vue .svelte`, `.jsx/.tsx` and Razor `.cshtml/.razor`.
 Skipped: `.min.js`, `.d.ts`, bundles and files with lines over 3000 characters. Below a scanned directory, vendored

@@ -56,9 +56,16 @@ FACTS: dict[str, tuple[set[str], re.Pattern]] = {
         r"\bUseExceptionHandler\b|\bAddExceptionHandler\b|\bIExceptionHandler\b|\bAddProblemDetails\b|"
         r"\bUseProblemDetails\b|\bIAsyncExceptionFilter\b|\bIExceptionFilter\b|\bExceptionFilterAttribute\b|"
         r"\bUseMiddleware\s*<\s*\w*Exception\w*\s*>|\bclass\s+\w*Exception\w*Middleware\b")),
+    # The app's host / composition root (Program.cs, Startup.Configure): where a global handler would be registered.
+    # Without it in the walked tree (a library, a slice of an app) the absence of a handler is not knowable.
+    "cs_host_root": ({".cs"}, re.compile(
+        r"\bWebApplication\s*\.\s*Create(?:Slim)?Builder\b|\bWebHost\s*\.\s*CreateDefaultBuilder\b|"
+        r"\bConfigureWebHost(?:Defaults)?\b|\bUseStartup\s*<|\bvoid\s+Configure\s*\(\s*IApplicationBuilder\b")),
     "js_async_errors": ({".js", ".mjs", ".cjs", ".ts", ".json"}, re.compile(
         r"express-async-errors|express-promise-router|@awaitjs/express|"
         r"\"express\"\s*:\s*\"(?:\^|~|>=?\s*)?5[.\"]")),
+    # Express 4 (or older) pinned in a package.json: the only setup where a rejected async handler is lost.
+    "js_express4": ({".json"}, re.compile(r"\"express\"\s*:\s*\"(?:\^|~|>=?\s*|=\s*)?v?[1-4](?:[.\"x*]|$)")),
 }
 # Lower-case substrings every match of the fact's regex must contain (a superset test: never hides a real match).
 PREFILTER: dict[str, tuple[str, ...]] = {
@@ -69,7 +76,10 @@ PREFILTER: dict[str, tuple[str, ...]] = {
                     "xfo"),
     "headers_hsts": ("strict-transport", "hsts", "helmet", "nwebsec", "lusca", "httpstricttransportsecurity"),
     "cs_exception_handler": ("exception", "problemdetails"),
+    "cs_host_root": ("createbuilder", "createslimbuilder", "createdefaultbuilder", "configurewebhost", "usestartup",
+                     "iapplicationbuilder"),
     "js_async_errors": ("express",),
+    "js_express4": ("express",),
 }
 _cache: dict[str, dict[str, bool] | None] = {}
 _walk_allowed = True
