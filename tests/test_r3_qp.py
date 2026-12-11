@@ -662,6 +662,23 @@ class R3QpTests(unittest.TestCase):
         js = f"function label(c) {{\n  switch (c) {{\n{cases}\n    default: return '?';\n  }}\n}}\nmodule.exports = {{ label }};"
         self.assertEqual([f for f in _scan("nodejs", "l.js", js) if f["rule"] == "HIGH_COMPLEXITY"], [])
 
+    def test_problem_under_a_tests_dir_still_fires(self):
+        """Only mock builders / fakes are skipped in test paths; a real handler under tests/ is still checked."""
+        for pack, rel, src, rule, *_ in CASES:
+            if rule in {"UNBOUNDED_QUERY", "REQUEST_BODY_UNVALIDATED"} and pack in {"csharp", "nodejs"}:
+                found = {f["rule"] for f in _scan(pack, "tests/api/" + rel, src)}
+                self.assertIn(rule, found, rel)
+
+    def test_constant_predicate_in_loop_is_not_a_lookup(self):
+        src = """class C { void M(List<Item> items, List<Row> rows) {
+  foreach (var it in items) {
+    var bad = rows.Any(r => r.Status == "fail");
+    var hit = rows.Any(r => r.Id == it.Id);
+  }
+} }"""
+        lines = [f["line"] for f in _scan("csharp", "C.cs", src) if f["rule"] == "LINEAR_LOOKUP_IN_LOOP"]
+        self.assertEqual(lines, [4])
+
     def test_ejs_gets_only_asset_checks(self):
         src = b'<html><head><script src="/a.js"></script></head><body><img src="x.png"></body></html>'
         findings, _ = html_analyze(Path("v.ejs"), src, ["security", "practices", "performance"], {})

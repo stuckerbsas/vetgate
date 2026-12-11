@@ -512,8 +512,6 @@ def _unbounded(fn, src):
 def analyze(root, src: bytes, focuses, path=None) -> list[dict]:
     out: list[dict] = []
     test = path is not None and bool(TEST_PATH_RE.search(str(path).replace("\\", "/")))
-    if test:
-        return out  # test code: fixtures, fakes and mocks are not request paths
     if {"quality", "performance"} & set(focuses):
         out += _shared_and_cache(root, src, focuses)
     for n in iter_nodes(root):

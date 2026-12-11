@@ -135,6 +135,20 @@ class CSharpSpec(Spec):
             return Frame(n, norm(m.group(1)) if m else None, vs, bool(m), body)
         return Frame(n, body=body)
 
+    @staticmethod
+    def _queryable(at, name, src):
+        """The receiver is an IQueryable (EF builds SQL from the lambda): typed so, or assigned from a db query."""
+        m = at
+        while m is not None and m.type not in ("method_declaration", "local_function_statement", "constructor_declaration"):
+            m = m.parent
+        body = text(m if m is not None else at, src)
+        n = re.escape(name)
+        if re.search(rf"IQueryable<[^;=]*?>\s+{n}\b", body):
+            return True
+        return any(DB_ROOT_RE.match(rhs.strip()) or re.search(r"\.AsQueryable\(|\.AsNoTracking\(|\bdb\w*\.\w+", rhs)
+                   for rhs in re.findall(rf"\b{n}\s*=\s*([^;]+);", body)
+                   if not re.search(r"\.(?:ToList|ToArray|ToHashSet|ToDictionary)(?:Async)?\(", rhs))
+
     def callback_frame(self, fn, src):
         if fn.type not in self.ANON_FUNCS:
             return None
@@ -148,7 +162,7 @@ class CSharpSpec(Spec):
         if name == "ForEach" and recv and recv != "Parallel":
             return Frame(fn, norm(recv), set(), True, None)
         if name in LINQ_CALLBACKS and recv and re.fullmatch(r"(?:this\.)?\w+", recv) and \
-                not DB_ROOT_RE.match(recv.replace("this.", "")):
+                not DB_ROOT_RE.match(recv.replace("this.", "")) and not self._queryable(inv, recv.replace("this.", ""), src):
             params = fn.child_by_field_name("parameters")
             return Frame(fn, norm(recv), identifiers(params, src) if params is not None else set(), True, None)
         if name in {"ForEach", "ForEachAsync"} and recv in {"Parallel"}:
@@ -173,6 +187,40 @@ class CSharpSpec(Spec):
             return f"{root}.{name}()"
         return None
 
+    @staticmethod
+    def _pred_uses_item(call, frame, src):
+        """True when the predicate lambda reads the enclosing loop / callback variable (or a local derived in it)."""
+        names = set()
+        hdr = frame.child_by_field_name("left") if frame.type == "foreach_statement" else None
+        if hdr is not None:
+            for x in [hdr] + list(hdr.named_children):
+                if x.type == "identifier":
+                    names.add(text(x, src))
+        if frame.type in ("lambda_expression", "anonymous_method_expression"):
+            ps = frame.child_by_field_name("parameters")
+            if ps is not None:
+                names.update(re.findall(r"\b[A-Za-z_]\w*\b", text(ps, src)))
+            elif frame.named_children and frame.named_children[0].type == "identifier":
+                names.add(text(frame.named_children[0], src))
+        stack = [frame]
+        while stack:  # locals declared in the frame before the call
+            n = stack.pop()
+            if n.start_byte >= call.start_byte:
+                continue
+            if n.type in ("variable_declarator", "declaration_expression") or (frame.type == "for_statement" and n.type == "variable_declarator"):
+                nm = n.child_by_field_name("name")
+                if nm is not None:
+                    names.add(text(nm, src))
+                elif n.named_children and n.named_children[0].type == "identifier":
+                    names.add(text(n.named_children[0], src))
+            stack.extend(n.named_children)
+        lam = next((a for a in call_arguments(call) if a.type == "lambda_expression"), None)
+        if lam is None:
+            return True
+        body = lam.child_by_field_name("body")
+        btxt = text(body if body is not None else lam, src)
+        return any(re.search(rf"\b{re.escape(nm)}\b", btxt) for nm in names if nm not in ("var",))
+
     def lookup(self, call, src, ctx):
         if call.type != "invocation_expression":
             return None
@@ -192,6 +240,8 @@ class CSharpSpec(Spec):
                 q = q.parent
             if q is not None and q.start_byte <= d[0] <= q.end_byte:
                 return None
+            if q is None or not self._pred_uses_item(call, q, src):
+                return None  # predicate never reads the item: a constant scan, not a per-item join
         ty, init = d[1], d[3]
         if not (LIST_TYPE_RE.match(ty) or (ty == "var" and LIST_INIT_RE.search(init))):
             return None

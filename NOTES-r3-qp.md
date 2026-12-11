@@ -104,13 +104,17 @@ Remaining misses (deliberately not built):
 
 | target | before | after | main new rules |
 |---|---|---|---|
-| Kryoss API (C#) | 2886 | 3032 | LINEAR_LOOKUP_IN_LOOP +78 (Any/All/Count in loops / LINQ lambdas), UNBOUNDED_CACHE 38 (static / middleware dictionaries with no eviction), QUERY_IN_LOOP +10, LOOP_INVARIANT_WORK 11, CANCELLATION_NOT_FORWARDED 9, FIRE_AND_FORGET_TASK +6 |
+| Kryoss API (C#) | 2886 | 3009 | LINEAR_LOOKUP_IN_LOOP +65 (Any/All/Count in loops / LINQ lambdas), UNBOUNDED_CACHE 38 (static / middleware dictionaries with no eviction), LOOP_INVARIANT_WORK 11, CANCELLATION_NOT_FORWARDED 9, FIRE_AND_FORGET_TASK +6 |
 | Kryoss Portal (TS) | 421 | 420 | HIGH_COMPLEXITY -1 (table-like switch) |
 | bench apps (NodeGoat, WebGoat.NET, dvcsharp, dvws, juice-shop, vulnerable-node) | 715 | 780 | STATIC_ASSETS_NO_CACHE 16, RENDER_BLOCKING_SCRIPT 11, SHARED_MUTABLE_STATE 9, IMG_NOT_LAZY 8 |
 
 Noise fixes made from the samples: Moq / NSubstitute setups (ReturnsAsync, It.*, Arg.*) and every test path skipped by
 the new rules; provider Initialize / Configure writes and non-handler static scalars no longer SHARED_MUTABLE_STATE;
-First / FirstOrDefault / Where joins and per-iteration lists dropped from the LINQ linear-lookup extension.
+First / FirstOrDefault / Where joins, per-iteration lists, predicates that never read the loop item and IQueryable
+receivers dropped from the LINQ linear-lookup extension. No blanket test-path skip (scorer uses --include-tests).
+
+Tests: full suite once = 1297 passed, 1 failed (hook fix text with `...`); fixed, then test_hook + test_r3_qp +
+test_performance rerun = 35 passed; run_fixtures.py all green.
 
 ## Design notes
 

@@ -92,8 +92,6 @@ def analyze(root, src: bytes, focuses, path) -> list[dict]:
     laravel = _laravel(code, path_txt)
     in_config = bool(re.search(r"/config/[^/]+\.php$|/bootstrap/|/tests?/|\.env|/database/seeders/", path_txt))
     test = bool(re.search(r"(?i)/(?:tests?|specs?|fakes?|mocks?|stubs?)/|Test\.php$", path_txt))
-    if test:
-        return out  # test code: fixtures, fakes and mocks are not request paths
     console = bool(re.search(r"extends\s+Command\b|/Console/|/Commands?/|/Jobs/|/Providers/", code + path_txt))
     statics = {}
     static_writes = {}

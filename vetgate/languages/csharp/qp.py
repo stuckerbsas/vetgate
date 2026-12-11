@@ -59,7 +59,7 @@ EXIT_CALLS = {("Environment", "Exit"), ("Environment", "FailFast")}
 CHECK_NAME_RE = re.compile(r"^(?:Is|Can|Has|Should|Validate|Verify|Check|Ensure|Allow)[A-Z]\w*$")
 FAKE_CLASS_RE = re.compile(r"class\s+(?:Fake|Stub|Mock|Dummy|Null|InMemory|Noop|NoOp|AllowAll|Test)\w*|"
                            r"class\s+\w*(?:Fake|Stub|Mock|Dummy|Double)\b")
-TEST_PATH_RE = re.compile(r"(?i)(?:^|/)(?:tests?|specs?|__tests__|__mocks__|fakes?|mocks?|stubs?)/|tests?\.cs$|\.Tests?/")
+TEST_PATH_RE = re.compile(r"(?:^|/)(?i:tests?|specs?|__tests__|__mocks__|fakes?|mocks?|stubs?)/|Tests?\.cs$|\.Tests?/")
 MOCK_BUILDERS = {"ReturnsAsync", "ThrowsAsync", "CallbackAsync", "ReturnsForAnyArgsAsync"}
 INIT_NAME_RE = re.compile(r"^(?:Init\w*|Initialize\w*|Configure\w*|Setup|SetUp|Seed\w*|"
                           r"Bootstrap\w*|Warm\w*|Main)$")
@@ -606,8 +606,6 @@ def _sync_hash(root, src):
 def analyze(root, src: bytes, code: str, path, focuses) -> list[dict]:
     out: list[dict] = []
     path_txt = str(path).replace("\\", "/")
-    if TEST_PATH_RE.search(path_txt):
-        return out  # test code: fixtures, fakes and mocks are not request paths
     if "quality" in focuses:
         q, _ = _shared_state(root, src, code)
         out += q
