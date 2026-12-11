@@ -46,7 +46,8 @@ GENERATED_SUFFIXES = (".min.js", ".min.css", ".map", ".bundle.js", ".g.cs", ".de
 
 # Read-only commands skip both hooks (no snapshot, no git status). Allowlist, decided on the command text alone so pre
 # and post always agree; anything not understood runs the gate (a wrong "read-only" would hide a real edit).
-_HARMLESS_REDIR = re.compile(r"\d?>&\d|\d?>>?\s*/dev/null\b")
+# Anchored on both sides: `2>&1` and `>/dev/null` only, never `2>&1x`, `>&2file` or `/dev/null.txt`.
+_HARMLESS_REDIR = re.compile(r"(?<![\w>&])\d?>&[0-9](?=\s|$|[;&|)])|(?<![\w>&])\d?>>?\s*/dev/null(?=\s|$|[;&|)])")
 # Also refused anywhere in the raw text (quoted or not): escaped / ANSI-C quotes that would confuse the quote mask, and
 # options that write or run programs (find -exec/-delete, git --output / -c core.pager=..., git grep -O, rg --pre).
 _UNSAFE = re.compile(r">|<<|<\(|\$\(|`|(?<![&|>])&(?![&>])|\\['\"]|\$'"
@@ -57,13 +58,15 @@ _SPLIT = re.compile(r"&&|\|\||\|&|[;|\n]")
 READ_ONLY_CMDS = {"cd", "ls", "cat", "head", "tail", "wc", "pwd", "grep", "egrep", "fgrep", "rg", "which", "stat",
                   "echo", "du", "df", "true", "test", "["}
 GIT_READ_ONLY = {"log", "status", "diff", "show", "rev-parse", "blame", "ls-files", "grep"}
-GIT_GLOBAL_WITH_ARG = {"-C"}
 GIT_GLOBAL_OK = {"--no-pager", "-P"}
 # git accepts unique prefixes of long options (`--out=f` is --output): refuse any prefix of these
 GIT_BAD_LONG = ("output", "open-files-in-pager", "ext-diff", "textconv", "exec-path", "config-env")
 _OPT_QUOTED = re.compile(r"(?<!\S)['\"\\]+-|(?<!\S)-\S*['\"\\]")   # '-delete', -"delete": refused, never unquoted
 _OID = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
-_CFG_RUNS = re.compile(r"fsmonitor|external|textconv|\[filter|hookspath", re.I)
+# Config keys that make a plain git read run a program: fsmonitor, diff.external / diff.*.command, textconv, filters,
+# hooksPath, gpg.*.program / log.showSignature, pager / alias with `!`, and [include] / [includeIf] (unread file: assume yes).
+_CFG_RUNS = re.compile(r"fsmonitor|external|textconv|\[filter|hookspath|command|program|showsignature|pager"
+                       r"|\[include|!", re.I)
 
 
 def read_only(command) -> bool:
@@ -73,6 +76,7 @@ def read_only(command) -> bool:
     s = _HARMLESS_REDIR.sub(" ", command)
     if _UNSAFE.search(s) or _OPT_QUOTED.search(s):
         return False
+    moved = False   # after a `cd` the repo config checked by the caller (cwd) is not the one git reads
     for seg in _SPLIT.split(_QUOTED.sub("Q", s)):   # `grep "a|b"`: a quoted | or ; does not split
         words = seg.split()
         if not words:
@@ -80,12 +84,14 @@ def read_only(command) -> bool:
         cmd = words[0]   # bare names only: `script/test` or `./stat` is a repo program, not the builtin
         if cmd == "find":
             continue     # its writing options were refused above
+        if cmd == "cd":
+            moved = True
         if cmd == "git":
+            if moved:
+                return False
             i = 1
             while i < len(words) and words[i].startswith("-"):
-                if words[i] in GIT_GLOBAL_WITH_ARG:
-                    i += 2
-                elif words[i] in GIT_GLOBAL_OK:
+                if words[i] in GIT_GLOBAL_OK:   # -C DIR: another repo's config -> gate
                     i += 1
                 else:                     # -c core.pager=..., --exec-path, --git-dir ...: not understood -> gate
                     return False
@@ -413,7 +419,12 @@ def _config_runs_programs(cwd) -> bool:
             gd = os.path.normpath(os.path.join(root, line[7:].strip())) if line.startswith("gitdir:") else gd
         if os.path.isfile(os.path.join(gd, "commondir")):
             gd = os.path.normpath(os.path.join(gd, _text(os.path.join(gd, "commondir"))))
-        for f in (os.path.join(gd, "config"), os.path.join(gd, "config.worktree")):
+        home = os.path.expanduser("~")
+        xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
+        for f in (os.path.join(gd, "config"), os.path.join(gd, "config.worktree"), os.path.join(home, ".gitconfig"),
+                  os.path.join(xdg, "git", "config"), os.environ.get("GIT_CONFIG_GLOBAL") or ""):
+            if not f:
+                continue
             if os.path.isfile(f) and _CFG_RUNS.search(_text(f)):
                 return True
     except OSError:

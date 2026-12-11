@@ -685,7 +685,7 @@ PROVIDER = Provider()
 # The method is still chosen here (arity, body, interface -> implementers). Any doubt -> None: T4's own resolver.
 # ---------------------------------------------------------------------------------------------------------------
 
-GRAPH_SCHEMA = "7"
+GRAPH_SCHEMA = "8"   # pinned on purpose: refs / names / symbols / files as of graph store schema 8 (5.1 added x_di only)
 GRAPH_STATS = {"graph": 0, "fallback": 0, "nodb": 0, "agree": 0, "differ": 0}
 _GRAPHS: dict[str, object] = {}
 _GLOCK = threading.Lock()

@@ -195,7 +195,7 @@ def test_cold_start_cost(repo, tmp_path):
 
 @pytest.mark.parametrize("cmd", [
     "ls", "ls -la src", "cat src/util.js", "cd src && ls", "grep -rn foo src | head -20", 'grep -E "a|b;c" src',
-    "git log --oneline -5", "git -C sub --no-pager diff --stat", "git status --short 2>&1", "rg foo 2>/dev/null",
+    "git log --oneline -5", "git --no-pager diff --stat", "git status --short 2>&1", "rg foo 2>/dev/null",
     "find . -name '*.js'", "wc -l src/*.js; pwd", "git show HEAD:src/util.js | head", 'grep -n "a\\|b" src',
     "grep -c foo src/util.js", "head -c 100 f",
 ])
@@ -215,6 +215,10 @@ def test_read_only_commands(cmd):
     "git -c core.pager=touch log", "git grep -O foo", "rg --pre ./x foo", "echo $'a' ; sed -i x f",
     "find . '-delete'", "find . -'delete'", "find . \\-delete", "git diff --out=f.patch", "git diff --ext-diff",
     "git log --textc", "git --exec-path=/x log", "git -cX=y log", "git --git-dir=x log", "rg -z foo", "file -C x",
+    # another repo's config (fsmonitor / filters) is not the one checked: -C and cd before git go to the gate
+    "git -C sub --no-pager diff --stat", "git -C ../other status", "cd ../other && git status", "cd x; git log",
+    # redirections only harmless when nothing follows: 2>&1x, >&2file, /dev/null.js, 2>&1>f write
+    "ls 2>&1x", "ls >&2file", "ls >/dev/null.js", "ls 2>&1>f", "ls 2>/dev/nullx",
 ])
 def test_not_read_only_commands(cmd):
     assert not B.read_only(cmd)
@@ -272,3 +276,14 @@ def test_read_head_rejects_non_oid(tmp_path):
     (tmp_path / ".git").mkdir()
     (tmp_path / ".git" / "HEAD").write_text("--output=/tmp/x\n", encoding="utf-8")
     assert B.read_head(str(tmp_path)) is None
+
+
+def test_global_or_included_config_disables_fast_path(repo, monkeypatch, tmp_path):
+    g = tmp_path / "gitconfig-global"
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(g))
+    g.write_text("[user]\n\tname = x\n", encoding="utf-8")
+    assert not B._config_runs_programs(str(repo))
+    for body in ('[filter "x"]\n\tclean = touch y\n', "[include]\n\tpath = other.cfg\n",
+                 '[diff "x"]\n\tcommand = touch y\n', "[gpg]\n\tprogram = touch\n", "[alias]\n\tl = !touch y\n"):
+        g.write_text(body, encoding="utf-8")
+        assert B._config_runs_programs(str(repo)), body

@@ -93,6 +93,11 @@ class GraphTargets(unittest.TestCase):
         self.build_graph()
         self.assertIn(("FileTools.cs", 10, "PATH_TRAVERSAL"), self.sinks())
 
+    def test_schema_pin_matches_graph_store(self):
+        """T4 reads a graph.db only at its pinned schema: a store bump must update the pin (6.3 + 5.1 merge broke this)."""
+        from vetgate.graph.store import SCHEMA_VERSION
+        self.assertEqual(cs_xfile.GRAPH_SCHEMA, SCHEMA_VERSION)
+
     def test_kill_switch_and_no_graph_fall_back(self):
         self.assertNotIn(("FileTools.cs", 10, "PATH_TRAVERSAL"), self.sinks())   # no graph.db
         self.build_graph()
