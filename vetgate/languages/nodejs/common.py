@@ -3,6 +3,7 @@
 Same model as the C# pack: one file, taint per function (closures inherit), request data followed through
 locals, destructuring, template strings and well-known builders; same-file helper summaries for returns.
 """
+import contextlib
 import os
 import re
 from pathlib import Path
@@ -243,6 +244,7 @@ def dynamic_parts(expr, consts: set[str], src: bytes) -> list[str]:
     return parts
 
 
+HOST_CHECK_KINDS = frozenset({"ssrf", "redirect"})  # sink kinds a URL-host allow-list protects
 ACTIVE_SINK = {"kind": None}  # kind of the sink rule that is running (set by security._with_sink_kind)
 SCHEME_CHECK_RE = re.compile(r"\.protocol\b|\.startsWith\(\s*['\"`]https?:?(?:\/\/)?['\"`]\s*\)")
 SAFE_MARK_RE = re.compile(r" \[safe:([\w,]+)\]")
@@ -2209,9 +2211,17 @@ class TaintAnalyzer:
         taint = self.tainted(scope, mode) if scope is not None else {}
         if mode == "const" or scope is None:
             return self._whole(expr, taint, aliases, mode)
-        saved, self._blocked_paths = self._blocked_paths, frozenset(self.allowlist_guard_paths(scope, node))
-        try:
+        with self.checked_paths_blocked(scope, node):
             return self._whole(expr, taint, aliases, mode)
+
+    @contextlib.contextmanager
+    def checked_paths_blocked(self, scope, at):
+        """While open, value paths an allow-list check protects at `at` read as clean, also when the sink reads the request
+        value directly (`if (!ok(req.params.f)) return; send(req.params.f)`); `guarded_names` only removes whole variables."""
+        saved = self._blocked_paths
+        self._blocked_paths = frozenset(saved) | frozenset(self.allowlist_guard_paths(scope, at)) if scope is not None else saved
+        try:
+            yield
         finally:
             self._blocked_paths = saved
 
@@ -2414,6 +2424,43 @@ class TaintAnalyzer:
                         r for r in iter_nodes(body, FUNCTION_LIKE) if r.type in {"return_statement", "if_statement"}]
                     for e in exprs:
                         inner = self._allow_check_paths(e, depth + 1)
+                        for i, prm in enumerate(params):
+                            if prm.type == "identifier" and node_text(prm, self.src) in inner and i < len(args):
+                                pa = self._path(unwrap(args[i]))
+                                if pa:
+                                    paths.add(pa)
+        return paths
+
+    def _host_check_paths(self, cond, depth: int = 0) -> set[str]:
+        """Values whose URL host `cond` tests against a fixed collection: `HOSTS.includes(new URL(x).hostname)` (directly or through a
+        same-file helper that returns such a test). Restricts where a request / redirect goes, not what the value contains."""
+        paths: set[str] = set()
+        for c in iter_nodes(cond):
+            if c.type != "call_expression":
+                continue
+            fn = c.child_by_field_name("function")
+            args = call_args(c)
+            if fn is not None and fn.type == "member_expression" and len(args) == 1 and                     node_text(fn.child_by_field_name("property"), self.src) in {"includes", "has"} and                     self._fixed_collection(fn.child_by_field_name("object")):
+                a = unwrap(args[0])
+                if a is not None and a.type == "member_expression" and                         node_text(a.child_by_field_name("property"), self.src) in {"hostname", "host", "origin"}:
+                    u = unwrap(a.child_by_field_name("object"))
+                    if u is not None and u.type == "new_expression" and callee(u, self.src)[1] == "URL" and call_args(u):
+                        pa = self._path(unwrap(call_args(u)[0]))
+                        if pa:
+                            paths.add(pa)
+            elif depth < 2 and fn is not None and fn.type == "identifier":
+                for m in self._local_callees(c):
+                    params = self._params(m)
+                    body = m.child_by_field_name("body")
+                    if body is None:
+                        continue
+                    exprs = [body] if body.type != "statement_block" else [
+                        r for r in iter_nodes(body, FUNCTION_LIKE) if r.type == "return_statement"]
+                    if any(e.named_children and unwrap(e.named_children[0]) is not None and
+                           unwrap(e.named_children[0]).type == "unary_expression" for e in exprs if e.type == "return_statement"):
+                        continue  # `return !HOSTS.includes(...)`: a deny test
+                    for e in exprs:
+                        inner = self._host_check_paths(e, depth + 1)
                         for i, prm in enumerate(params):
                             if prm.type == "identifier" and node_text(prm, self.src) in inner and i < len(args):
                                 pa = self._path(unwrap(args[i]))
@@ -2670,6 +2717,9 @@ class TaintAnalyzer:
             paths = self._allow_check_paths(cond)
             if paths:
                 out.append((n, cond, paths, None))
+            hp = self._host_check_paths(cond)
+            if hp:
+                out.append((n, cond, hp, HOST_CHECK_KINDS))
             cp = self._contain_paths(scope, cond)
             if cp:
                 out.append((n, cond, cp, frozenset({"path"})))
@@ -2719,8 +2769,12 @@ class TaintAnalyzer:
                     continue
             if kinds is None:
                 every |= paths
-            else:
+            elif "path" in kinds:
                 only_path |= paths
+            elif not by_kind and sink in kinds:
+                # a host allow-list protects outbound requests / redirects read at this sink only; the by-kind form feeds
+                # sink-independent taint maps and summaries, so it never carries this
+                every |= paths
         parent = self.scope_of(scope)
         if parent is not None and scope.type in {"arrow_function", "function_expression", "function", "function_declaration"}:
             pe, pp = self.allowlist_guard_paths(parent, scope, True)  # a closure sees the checks that came before it was created
@@ -3107,6 +3161,21 @@ class TaintAnalyzer:
             return False
         fn = cond.child_by_field_name("function")
         args = call_args(cond)
+        if fn is not None and fn.type == "identifier":
+            # isListed(x) ? x : '/': a same-file helper (or compiled validator) whose own result is a fixed-list / anchored test of x.
+            # Only the positive form: `!isListed(x) ? x : '/'` is not a call and never gets here.
+            vp = self._path(unwrap(value))
+            if not vp or vp not in self._allow_check_paths(cond):
+                return False
+            for m in self._local_callees(cond):  # `return !LIST.includes(x)` (isBlocked) is a deny test: not a pick
+                body = m.child_by_field_name("body")
+                if body is None:
+                    continue
+                rets = [body] if body.type != "statement_block" else [
+                    r.named_children[0] for r in iter_nodes(body, FUNCTION_LIKE) if r.type == "return_statement" and r.named_children]
+                if any(unwrap(r) is not None and unwrap(r).type == "unary_expression" for r in rets):
+                    return False
+            return True
         if fn is None or fn.type != "member_expression" or len(args) != 1:
             return False
         if node_text(fn.child_by_field_name("property"), self.src) not in {"includes", "has"}:
@@ -3445,6 +3514,8 @@ class TaintAnalyzer:
                 recv, name = callee(n, self.src)
                 if name in {"next", "exit", "abort", "sendStatus", "redirect", "end", "send", "json", "status"} and                         (not recv or recv.split(".")[0] in {"res", "response", "reply", "ctx", "process"}):
                     return True
+                if name == "throw" and recv.split(".")[0] in {"ctx", "context"}:
+                    return True  # koa ctx.throw(400, ...) raises an HttpError
         return False
 
     def _neutral_scheme_tests(self, cond, ctext: str) -> str:
