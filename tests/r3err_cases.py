@@ -2200,3 +2200,43 @@ public class SyncController : ControllerBase
     }
 }
 """})
+case("node09-clean-safe-helper", 9, {"jobs/sync.js": """const inventory = require('../services/inventory');
+const logger = require('../logger');
+
+async function syncOnce() {
+  try {
+    await inventory.sync();
+  } catch (err) {
+    logger.error({ err }, 'inventory sync failed');
+  }
+}
+
+async function run(queue) {
+  while (true) {
+    await syncOnce();
+    await new Promise((r) => setTimeout(r, 60000));
+  }
+}
+
+function start() {
+  setInterval(async () => {
+    await syncOnce();
+  }, 60000);
+}
+
+module.exports = { run, start };
+"""}, problem=False)
+case("node05-chain-catch", 5, {"package.json": EXPRESS5, "routes/uploads.js": """const router = require('express').Router();
+const storage = require('../storage');
+
+router.post('/', (req, res) => {
+  storage
+    .put(req.body.key, req.body.data)
+    .then(() => storage.index(req.body.key))
+    .then(() => storage.notify(req.body.key))
+    .catch(() => {});«BUG»
+  res.sendStatus(202);
+});
+
+module.exports = router;
+"""})

@@ -81,14 +81,16 @@ and an HTTP answer.
 
 | | base 65c92cc | r3-err |
 |---|---|---|
-| own corpus problem (69) | 29 | **68** (miss: cs06-task-run, see questions) |
-| own corpus clean (49) | 47 | **49** |
-| held-out batch problem (47, written by a fresh agent from the spec, run once, not tuned) | 19 (40%) | **35 (74%)** |
-| held-out batch clean (46) | 42 (4 FA) | **43 (3 FA)** |
+| own corpus problem (70) | 30 (cs12 was already an EMPTY_CATCH hit) | **69** (miss: cs06-task-run, see questions) |
+| own corpus clean (50) | 48 | **50** |
+| held-out batch problem (47), run 1 = blind number | 19 (40%) | **35 (74%)** |
+| held-out batch problem (47), run 2 (after the advisor pass) | | 36 (node-k05-b fixed after seeing its row: `.catch` reported at the chain start, 7 lines off; not blind) |
+| held-out batch clean (46) | 42 (4 FA) | **43 (3 FA, 6.5%)** |
 
-Held-out: the 3 remaining false alarms are all pre-existing Node EXCEPTION_DETAILS_IN_RESPONSE (security-owned flow,
-not touched). Misses left by kind: k15 x3 (C#, Node, PHP), k6 x2, k5 x2, k2, k9 (PHP), k11 (C#), k12 (C#), k14 (C#).
-Cases not read (kept blind for a later round).
+Held-out batch: written by a fresh agent from the spec only (tests/r3err_holdout_cases.py); its code was not read.
+The 3 remaining false alarms are all Node EXCEPTION_DETAILS_IN_RESPONSE (one medium), a pre-existing flow not
+touched this round. Misses left by kind: k15 x3 (C#, Node, PHP: the success-mirror test fits my own cases, 6/6 vs
+0/3), k6 x2 (Node, C#), k2 (Node), k5 (PHP), k9 (PHP), k11 (C#), k12 (C#), k14 (C#).
 
 Real repos (errores-area findings, `--focus all --min-severity low --include-tests`, diffed per finding):
 - Kryoss API 319 -> 320, Portal 0 -> 0. First pass gave +16; fixed by general exemptions (logging / audit discards are
@@ -104,10 +106,32 @@ Real repos (errores-area findings, `--focus all --min-severity low --include-tes
 
 ## Tests
 
-`python -m pytest -q -p no:cacheprovider`: 1419 passed, 1 failed (test_hook fix-hint check, run started before the
-RULE_FIX hints were added; rerun alone: passed). tests/test_r3_err.py: 118 corpus cases (in-process). run_fixtures.py:
+`python -m pytest -q -p no:cacheprovider` on the final tree: 1422 passed, 1042 subtests passed. tests/test_r3_err.py: 118 corpus cases (in-process). run_fixtures.py:
 all green (new fixtures nodejs/csharp/php `error_flow_fixture`). Tools: tools/r3err_eval.py (`--holdout` for the
 second batch, `VG_ROOT` to run another checkout), tools/r3err_noise.py + r3err_noisediff.py, tools/r3err_ast.py.
+
+## Shared files touched (other r3 agents run in parallel)
+
+vetgate/languages/php/leakflow.py (security pack, PHP EXCEPTION_DETAILS_IN_RESPONSE guard only), vetgate/projectfacts.py
+(new fact js_async_wrapper), vetgate/agentic.py (errflow hook-in, 4 lines), vetgate/hookfmt.py (RULE_FIX hints),
+docs/rules/{csharp,nodejs,php}.md, CHANGELOG.md. Rule code special-cases vetgate's own fixture markers (`EXPECT:` /
+`SAFE:` comments do not count as a reason comment).
+
+## False-alarm risk ranking (disable first if needed)
+
+1. UNHANDLED_MISSING_RECORD (null-deref heuristics, time-boxed)  2. CATCH_ALL_AS_CLIENT_ERROR (6 of 9 bench hits)
+3. EXCEPTION_WRAPPED_WITHOUT_INNER (7 Kryoss hits before exemptions)  4. TASK_EXCEPTION_UNOBSERVED
+5. CATCH_REPORTS_SUCCESS mirror  6. RESOURCE_LEAK_ON_ERROR  then the rest (narrow shapes).
+
+## Open (not done this round)
+
+- k15: relax the mirror to "success-class answer in a broad catch around a write / send" with fallback / degraded twins.
+- Node EXCEPTION_DETAILS_IN_RESPONSE: 3 held-out FAs; add guard-shape twins (env flag in a variable, `!== 'production'`,
+  conditional spread, `err.expose`, separate handler file) and fix in errdetail.py.
+- k6: bare `FooAsync();` in async C# methods; Node un-awaited known promise APIs (fetch, axios, mailer) and imported
+  services: check FLOATING_PROMISE, extend only if real repos stay clean.
+- Real-repo rescan not repeated after the last pass (.catch line, safe-helper / delay exemptions only remove or move
+  findings).
 
 ## Questions for advisor
 

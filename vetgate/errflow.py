@@ -404,7 +404,7 @@ def _promise_swallowed(root, src, masked, lang, module, path, comments):
             continue
         if not NOOP_RE.match(" ".join(_text(src, a[0]).split())):
             continue
-        ln = call.start_point[0]
+        ln = prop.start_point[0]  # the `.catch` token: a chain can start many lines above it
         if {ln, ln - 1} & comment_lines:
             continue  # reason written next to it
         stmt = call.parent
@@ -516,9 +516,39 @@ def _exits(loop, body, lang) -> bool:
     return False
 
 
-def _has_work(body, src, lang) -> bool:
+def _safe_helpers(root, src, lang) -> set[str]:
+    """Same-file functions whose body is one try/catch (they handle their own failures)."""
+    out = set()
+    for fn in _walk(root, FUNCTION_TYPES[lang]):
+        b = _block(fn)
+        if b is None or b.type not in BLOCKS:
+            continue
+        stmts = [x for x in b.named_children if x.type != "comment"]
+        if stmts and stmts[-1].type == "try_statement" and _catches(stmts[-1]) and \
+                all(x.type in {"try_statement", "local_declaration_statement", "lexical_declaration",
+                               "variable_declaration"} for x in stmts):
+            from .agentic import fn_name
+            nm = fn_name(fn, src)
+            if nm:
+                out.add(nm)
+    return out
+
+
+def _await_risky(x, src, safe: set[str]) -> bool:
+    """An await whose callee is not a same-file self-catching helper."""
+    if any(c.type == "new_expression" and _text(src, c).startswith("new Promise") for c in x.named_children):
+        return False  # `await new Promise(r => setTimeout(r, ms))`: a delay
+    call = next((c for c in x.named_children if c.type in {"call_expression", "invocation_expression"}), None)
+    if call is None:
+        return True
+    fn = call.child_by_field_name("function")
+    name = _text(src, fn).split(".")[-1].strip() if fn is not None else ""
+    return name not in safe
+
+
+def _has_work(body, src, lang, safe: set[str] = frozenset()) -> bool:
     if lang in {"csharp", "nodejs"}:
-        return any(x.type == "await_expression" for x in _local(body, lang))
+        return any(x.type == "await_expression" and _await_risky(x, src, safe) for x in _local(body, lang))
     for x in _local(body, lang):
         if x.type in {"member_call_expression", "scoped_call_expression"}:
             nm = x.child_by_field_name("name")
@@ -539,6 +569,7 @@ def _covered(node, fn_body, lang) -> bool:
 
 def _loops(root, src, masked, lang, module):
     out = []
+    safe = _safe_helpers(root, src, lang)
     for loop in _walk(root, LOOP_TYPES):
         body = loop.child_by_field_name("body") or next((c for c in loop.named_children if c.type in BLOCKS), None)
         if body is None or body.type not in BLOCKS:
@@ -548,7 +579,7 @@ def _loops(root, src, masked, lang, module):
             continue
         tries = [x for x in _local(body, lang) if x.type == "try_statement" and _catches(x)]
         if not tries:
-            if not _exits(loop, body, lang) and _has_work(body, src, lang):
+            if not _exits(loop, body, lang) and _has_work(body, src, lang, safe):
                 out.append(_f("WORKER_LOOP_UNCAUGHT_EXCEPTION", _line(loop), module,
                               source=f"loop while ({short(ctext or 'forever', 40)}) with no try/catch",
                               guard="no per-iteration error handling",
@@ -606,7 +637,8 @@ def _timers(root, src, lang, module):
         body = _block(cb)
         if body is None or body.type not in BLOCKS:
             continue
-        awaits = [x for x in _local(body, lang) if x.type == "await_expression"]
+        safe = _safe_helpers(root, src, lang)
+        awaits = [x for x in _local(body, lang) if x.type == "await_expression" and _await_risky(x, src, safe)]
         if not awaits or all(_covered(x, body, lang) for x in awaits):
             continue
         out.append(_f("TIMER_UNHANDLED_REJECTION", _line(call), module, source=f"{name}(async () => ...)",
