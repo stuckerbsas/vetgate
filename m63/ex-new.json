@@ -1,0 +1,80 @@
+{
+ "rows": [
+  {
+   "case": "x01_helper_return_type",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "x01_helper_return_type",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "x02_using_static",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "x02_using_static",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 1,
+   "found": 1
+  },
+  {
+   "case": "y01_helper_return_type_int",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "y01_helper_return_type_int",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "y02_using_static_const",
+   "mode": "dir",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  },
+  {
+   "case": "y02_using_static_const",
+   "mode": "file",
+   "miss": [],
+   "extra": [],
+   "expected": 0,
+   "found": 0
+  }
+ ],
+ "graph_stats": {
+  "graph": 12,
+  "fallback": 57,
+  "nodb": 0,
+  "agree": 8,
+  "differ": 4
+ },
+ "seconds": 4.4,
+ "misses": 0,
+ "extras": 0,
+ "expected": 4,
+ "found": 4
+}
