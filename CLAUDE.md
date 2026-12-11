@@ -81,7 +81,13 @@ vetgate/money.py        money / paid-resource heuristics (low, focus practices):
                         PAID_CALL_UNCAPPED, PAID_CALL_NO_CACHE, BALANCE_LOST_UPDATE, CLIENT_DISCOUNT_UNBOUNDED
 vetgate/money_ast.py    money.py on the pack's tree-sitter tree (6.20 v1): function bodies, member calls, numeric
                         literals; regex path kept as fallback (no tree / parse errors / bad UTF-8)
-vetgate/markup.py       IMG_NO_ALT, CLICK_NO_KEYBOARD, SCRIPT_NO_SRI (html pack, .jsx/.tsx and Razor)
+vetgate/markup.py       IMG_NO_ALT, CLICK_NO_KEYBOARD, SCRIPT_NO_SRI (html pack, .jsx/.tsx and Razor); perf_analyze:
+                        RENDER_BLOCKING_SCRIPT, IMG_NOT_LAZY (html incl. .ejs, Razor, Blade; focus performance)
+vetgate/languages/{csharp,nodejs,php}/qp.py  request-path quality / performance rules (low): SHARED_MUTABLE_STATE,
+                        CANCELLATION_NOT_FORWARDED, REQUEST_BODY_UNVALIDATED, ENV_READ_OUTSIDE_CONFIG, PLACEHOLDER_CHECK,
+                        CLIENT_PER_REQUEST, STREAM_PIPE_CRASH, CALLBACK_CRASHES_PROCESS, RESPONSE_WITHOUT_RETURN,
+                        LOOSE_EQUALITY, UNBOUNDED_QUERY, UNBOUNDED_CACHE, SEQUENTIAL_AWAITS, SYNC_HASH_IN_HANDLER,
+                        BLOCKING_CALL_IN_HANDLER, STATIC_ASSETS_NO_CACHE; see each module docstring and NOTES-r3-qp.md
 vetgate/agentic.py      agent shortcuts: AUTH_BYPASS_PATTERN, BROAD_CATCH_SILENT_RETURN, NOT_IMPLEMENTED_STUB,
                         GATE_BYPASS, TEST_WEAKENED (escalate: shown once by the hook when just added); docs/rules/agentic.md
 hooks/post_edit_gate.py repo-checkout wrapper for the PostToolUse hook

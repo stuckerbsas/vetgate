@@ -79,6 +79,9 @@ def _analyze(path: Path, source: bytes, focuses: list[str], options: dict) -> tu
         from ...core import overlong_file
         findings.extend(cost.analyze_recursion(root, source))
         findings.extend(overlong_file(source, NAME, (options.get("thresholds") or {}).get("overlong_file_lines")))
+    if {"quality", "practices", "performance"} & set(focuses):
+        from . import qp
+        findings.extend(qp.analyze(root, source, code, path, focuses))
     from .common import UNVERIFIED
     for f in findings:  # a flow that passes only through a helper judged by its name (body not visible) is weaker, not gone
         if f.get("severity") in {"medium", "high", "critical"} and UNVERIFIED in "%s %s" % (f.get("source"), f.get("reason")):

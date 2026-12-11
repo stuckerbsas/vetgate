@@ -152,6 +152,14 @@ FACTS: dict[str, tuple[set[str], re.Pattern]] = {
         r"\bAddNegotiate\s*\(|\bNegotiateDefaults\b|\bwindowsAuthentication\b|\bFormsAuthentication\b|\bHttpContext\.Session\b|"
         r"\bIISDefaults\b|\bIISServerDefaults\b|\bAddCertificate\s*\(|\bCertificateAuthenticationDefaults\b|"
         r"\bBasicAuthentication\w*|AuthenticationHandler\s*<|anonymousAuthentication\b|\bAddAuthentication\s*\(\s*\)\s*\.\s*Add(?!JwtBearer)\w+")),
+    # A request-validation middleware mounted app-wide / on a prefix (REQUEST_BODY_UNVALIDATED stays quiet then).
+    "js_validation_global": ({".js", ".mjs", ".cjs", ".ts"}, re.compile(
+        r"\.\s*use\s*\(\s*(?:['\"`][^'\"`]*['\"`]\s*,\s*)?(?:[\w$]+\s*\.\s*)?\w*(?:[Vv]alidat|celebrate|[Ss]chema)\w*\s*[(,)]")),
+    # Model validation switched on for every controller (REQUEST_BODY_UNVALIDATED stays quiet then): an assembly-level
+    # [ApiController], a global validation filter, FluentValidation auto-validation.
+    "cs_validation_global": ({".cs"}, re.compile(
+        r"\[\s*assembly\s*:\s*ApiController|Filters\s*\.\s*Add\w*\s*[<(][^;]{0,120}?(?:Validat|ModelState)|"
+        r"AddFluentValidationAutoValidation|AutomaticValidation")),
 }
 # Lower-case substrings every match of the fact's regex must contain (a superset test: never hides a real match).
 PREFILTER: dict[str, tuple[str, ...]] = {
@@ -175,6 +183,8 @@ PREFILTER: dict[str, tuple[str, ...]] = {
                      "addcookie", "requireauthorization"),
     "js_app_root": ("express", "fastify", "koa", "nestfactory", "createserver", "hono", "listen"),
     "js_global_auth": ("use",),
+    "js_validation_global": ("use",),
+    "cs_validation_global": ("apicontroller", "validat", "modelstate"),
     "js_auth_used": ("auth", "passport", "session", "jwt", "guard", "protect", "requireuser", "ensurelogged",
                      "islogged", "verifytoken", "clerk", "getserversession", "currentuser", "apikey", "requireadmin",
                      "permission"),

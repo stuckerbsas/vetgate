@@ -5,7 +5,7 @@ String `+=` in a loop is NOT flagged here: V8 builds ropes, so it is not quadrat
 """
 import re
 
-from ...perf import Frame, capped, Spec, analyze as perf_analyze, identifiers, logic_ops, norm, text
+from ...perf import Frame, capped, Spec, analyze as perf_analyze, identifiers, logic_ops, norm, table_arm, text
 from .common import FUNCTION_LIKE, callee
 from .security import HTTP_CLIENT_METHODS, MONGO_LIB_RE, MONGO_METHODS
 
@@ -33,6 +33,23 @@ COND_CALL_RE = re.compile(r"\b(?:Object\.(?:keys|values|entries)|querySelectorAl
                           r"\.filter|\.map|\.slice)\s*\(")
 LENGTH_RE = re.compile(r"<=?\s*([\w.$\[\]]+?)\.length\b")
 LOOP_TYPES = {"for_statement", "for_in_statement", "while_statement", "do_statement"}
+# a model class imported from a models / entities module (Mongoose / Sequelize / Objection without the library import)
+MODEL_IMPORT_RE = re.compile(r"(?:const|let|var)\s+([A-Z]\w*)\s*=\s*require\(\s*['\"][^'\"]*\b(?:models?|entities|schemas?)\b[^'\"]*['\"]\s*\)")
+MODEL_IMPORT2_RE = re.compile(r"import\s+([A-Z]\w*)\s+from\s+['\"][^'\"]*\b(?:models?|entities|schemas?)\b[^'\"]*['\"]")
+MODEL_QUERIES = {"find", "findOne", "findById", "findAll", "findByPk", "countDocuments", "count", "aggregate",
+                 "findAndCountAll", "exists"}
+INVARIANT_CTORS = {"Intl.NumberFormat", "Intl.DateTimeFormat", "Intl.Collator", "Intl.PluralRules",
+                   "Intl.RelativeTimeFormat", "Intl.ListFormat", "TextEncoder", "TextDecoder"}
+STRING_NAME_RE = re.compile(r"(?i)^(?:text|str|string|name|message|msg|content|body|html|title|description|query|q|path|"
+                            r"url|href|address|line|word|label|value|input|key|prefix|suffix|s|email|slug|status)s?$")
+
+
+def _iter(root):
+    stack = [root]
+    while stack:
+        n = stack.pop()
+        yield n
+        stack.extend(n.children)
 
 
 class NodeSpec(Spec):
@@ -79,11 +96,21 @@ class NodeSpec(Spec):
                 if pat is not None and pat.type == "identifier":
                     decls.setdefault(text(pat, src), []).append(
                         "array" if ty is not None and ARRAY_TYPE_RE.search(text(ty, src)) else None)
-        return {"decls": decls, "mongo": bool(MONGO_LIB_RE.search(src.decode("utf-8", errors="ignore")))}
+        code = src.decode("utf-8", errors="ignore")
+        models = set(MODEL_IMPORT_RE.findall(code)) | set(MODEL_IMPORT2_RE.findall(code))
+        params = {}
+        for fn in (x for x in _iter(root) if x.type in FUNCTION_LIKE):
+            pl = fn.child_by_field_name("parameters")
+            for c in (pl.named_children if pl is not None else []):
+                if c.type == "identifier":
+                    params.setdefault(text(c, src), set()).add(fn.id)
+        return {"decls": decls, "mongo": bool(MONGO_LIB_RE.search(code)), "models": models, "params": params}
 
     def decisions(self, n, src):
+        if n.type == "switch_case":
+            return 0 if table_arm(n) else 1
         if n.type in {"if_statement", "for_statement", "for_in_statement", "while_statement", "do_statement",
-                      "catch_clause", "ternary_expression", "switch_case"}:
+                      "catch_clause", "ternary_expression"}:
             return 1
         return logic_ops(n)
 
@@ -127,6 +154,8 @@ class NodeSpec(Spec):
             return f"{recv}.{name}() (Prisma)"
         if ctx["mongo"] and name in MONGOOSE and re.fullmatch(r"[A-Z]\w*", recv) and recv not in JS_BUILTINS:
             return f"{recv}.{name}() (Mongoose)"
+        if name in MODEL_QUERIES and recv in ctx.get("models", ()):
+            return f"{recv}.{name}() (model)"
         if name in SEQUELIZE and re.fullmatch(r"[A-Z]\w*", recv) and recv not in JS_BUILTINS:
             return f"{recv}.{name}() (Sequelize)"
         if name in TYPEORM and re.fullmatch(r"(?:this\.)?\w*(?:[Rr]epo|[Rr]epository)", recv):
@@ -144,6 +173,9 @@ class NodeSpec(Spec):
         if name not in LOOKUPS:
             return None
         r = recv[5:] if recv.startswith("this.") else recv
+        if not ctx["decls"].get(r) and r in ctx.get("params", {}) and re.fullmatch(r"[\w$]+", r) and \
+                not STRING_NAME_RE.match(r) and _uses_loop_item(call, src, r):
+            return f"{r}.{name}() on a list parameter"
         kinds = ctx["decls"].get(r)
         if not re.fullmatch(r"[\w$]+", r) or not kinds or any(k != "array" for k in kinds) or capped(call, r, self.FUNCS, src):
             return None
@@ -159,6 +191,12 @@ class NodeSpec(Spec):
             return None
         if frames and n.type == "new_expression":
             ctor = n.child_by_field_name("constructor")
+            if ctor is not None and text(ctor, src) in INVARIANT_CTORS:
+                args = n.child_by_field_name("arguments")
+                loop_vars = set().union(*(f.vars for f in frames))
+                if args is None or not (identifiers(args, src) & loop_vars):
+                    return (f"new {text(ctor, src)}(...) inside a loop",
+                            "the formatter does not depend on the loop; build it once and reuse it")
             if ctor is not None and text(ctor, src) == "RegExp":
                 args = n.child_by_field_name("arguments")
                 loop_vars = set().union(*(f.vars for f in frames))
@@ -166,6 +204,35 @@ class NodeSpec(Spec):
                     return ("new RegExp(...) inside a loop",
                             "the pattern does not depend on the loop; build it once before the loop")
         return None
+
+
+def _uses_loop_item(call, src, recv) -> bool:
+    """The search key comes from the enclosing loop / callback item and the receiver is another collection."""
+    fn = call.parent
+    loop = None
+    while fn is not None:
+        if fn.type in LOOP_TYPES or (fn.type in {"arrow_function", "function_expression"} and fn.parent is not None and
+                                     fn.parent.type == "arguments"):
+            loop = fn
+            break
+        fn = fn.parent
+    if loop is None:
+        return False
+    if loop.type == "for_in_statement":
+        left = loop.child_by_field_name("left")
+        item = identifiers(left, src) if left is not None else set()
+        coll = text(loop.child_by_field_name("right"), src)
+    elif loop.type in LOOP_TYPES:
+        return False
+    else:
+        params = loop.child_by_field_name("parameters") or loop.child_by_field_name("parameter")
+        item = identifiers(params, src) if params is not None else set()
+        outer = loop.parent.parent
+        coll = text(outer.child_by_field_name("function"), src) if outer is not None else ""
+    if not item or coll.split(".")[0] == recv:
+        return False
+    args = call.child_by_field_name("arguments")
+    return bool(args is not None and identifiers(args, src) & item)
 
 
 SPEC = NodeSpec()

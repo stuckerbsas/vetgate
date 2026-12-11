@@ -12,7 +12,8 @@ from ..csharp.common import is_test_file  # noqa: F401
 NAME = "razor"
 EXTENSIONS = {".cshtml", ".razor", ".aspx", ".ascx", ".master"}
 CLASSIC_EXTS = {".aspx", ".ascx", ".master"}  # WebForms: only `<%= expr %>` output is checked
-FOCUSES = {"security": "razor-security", "practices": "razor-practices", "seo": "razor-seo"}  # seo: opt-in, not in `all`
+FOCUSES = {"security": "razor-security", "practices": "razor-practices", "performance": "razor-performance",
+           "seo": "razor-seo"}  # seo: opt-in, not in `all`
 
 RAW_START_RE = re.compile(r"Html\.Raw\s*\(|new\s+MarkupString\s*\(|\(\s*MarkupString\s*\)\s*")
 SAFE_ARG_RE = re.compile(
@@ -76,6 +77,9 @@ def analyze(path: Path, source: bytes, focuses: list[str], options: dict) -> tup
     if "seo" in focuses:
         from ...seo import analyze as seo_analyze
         findings += seo_analyze(text, NAME, path, options.get("scan_roots"), options.get("seo_project", False))
+    if "performance" in focuses:
+        from ...markup import perf_analyze
+        findings += perf_analyze(text, NAME)
     if "security" not in focuses:
         return findings, False
     line_starts = [0] + [i + 1 for i, ch in enumerate(text) if ch == "\n"]
