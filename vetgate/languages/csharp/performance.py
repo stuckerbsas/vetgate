@@ -1,8 +1,8 @@
 """csharp-performance: shared performance rules (vetgate/perf.py) with C# / EF Core / Dapper / HttpClient knowledge."""
 import re
 
-from ...perf import Frame, capped, Spec, analyze as perf_analyze, identifiers, logic_ops, norm, text
-from .common import FUNCTION_LIKE, invocation_name
+from ...perf import Frame, capped, Spec, analyze as perf_analyze, identifiers, logic_ops, norm, table_arm, text
+from .common import FUNCTION_LIKE, call_arguments, invocation_name
 from .security import DAPPER_METHODS
 from .security_web import HTTP_URL_METHODS
 
@@ -21,6 +21,21 @@ DB_ROOT_RE = re.compile(r"(?i)^(?:_?(?:db|ctx|context|dbContext|dbCtx|dataContex
 CONN_RE = re.compile(r"(?i)conn|connection|^_?db$|sql")
 HTTP_RE = re.compile(r"(?i)http|client$|^_?client")
 LOOKUPS = {"Contains", "IndexOf", "LastIndexOf", "Find", "FindIndex", "Exists"}
+# LINQ scans that take a predicate: a linear search when called on a list inside a loop / per-item lambda
+# (First / FirstOrDefault joins are left out: a batched query combined in memory often looks like that)
+PREDICATE_LOOKUPS = {"Any", "All", "Count"}
+# per-item LINQ callbacks over an in-memory sequence (a DbSet / IQueryable root becomes SQL instead)
+LINQ_CALLBACKS = {"Select", "SelectMany", "Where", "Any", "All", "Count", "First", "FirstOrDefault", "ToDictionary",
+                  "Sum", "OrderBy", "OrderByDescending", "GroupBy", "ToLookup"}
+INVARIANT_TYPES = {"JsonSerializerOptions": "build it once (static readonly) and reuse it; each new instance rebuilds "
+                                            "its serializer metadata cache",
+                   "XmlSerializer": "the serializer type is generated on every construction; cache it in a static field",
+                   "Random": "seeding a new Random per item is slow and repeats values; use Random.Shared",
+                   "CultureInfo": "use CultureInfo.GetCultureInfo (cached) or hoist it out of the loop",
+                   "HttpClient": "one client per iteration exhausts sockets; reuse a single instance"}
+INVARIANT_FACTORIES = {("SHA256", "Create"), ("SHA1", "Create"), ("MD5", "Create"), ("SHA512", "Create"),
+                       ("Aes", "Create"), ("RandomNumberGenerator", "Create"),
+                       ("TimeZoneInfo", "FindSystemTimeZoneById")}
 LIST_TYPE_RE = re.compile(r"^(?:System\.Collections\.Generic\.)?(?:List|IList|IReadOnlyList|ICollection|"
                           r"IReadOnlyCollection|IEnumerable|Collection)<.+>\??$|^\w+(?:<.+>)?\[\]\??$")
 LIST_INIT_RE = re.compile(r"\.ToList\(\)|\.ToArray\(\)|new\s+List<|\.ToListAsync\(|new\s+\w+\[\s*\w*\s*\]$")
@@ -99,10 +114,12 @@ class CSharpSpec(Spec):
     def decisions(self, n, src):
         t = n.type
         if t in {"if_statement", "for_statement", "foreach_statement", "while_statement", "do_statement",
-                 "catch_clause", "conditional_expression", "switch_expression_arm"}:
+                 "catch_clause", "conditional_expression"}:
             return 1
+        if t == "switch_expression_arm":
+            return 0 if table_arm(n) else 1
         if t == "switch_section":
-            return 0 if text(n, src).lstrip().startswith("default") else 1
+            return 0 if text(n, src).lstrip().startswith("default") or table_arm(n) else 1
         return logic_ops(n)
 
     def loop_frame(self, n, src):
@@ -130,6 +147,10 @@ class CSharpSpec(Spec):
         recv, name = invocation_name(inv, src)
         if name == "ForEach" and recv and recv != "Parallel":
             return Frame(fn, norm(recv), set(), True, None)
+        if name in LINQ_CALLBACKS and recv and re.fullmatch(r"(?:this\.)?\w+", recv) and \
+                not DB_ROOT_RE.match(recv.replace("this.", "")):
+            params = fn.child_by_field_name("parameters")
+            return Frame(fn, norm(recv), identifiers(params, src) if params is not None else set(), True, None)
         if name in {"ForEach", "ForEachAsync"} and recv in {"Parallel"}:
             args = [a for a in inv.child_by_field_name("arguments").named_children if a.type == "argument"]
             return Frame(fn, norm(text(args[0], src)) if args else None, set(), True, None)
@@ -156,7 +177,8 @@ class CSharpSpec(Spec):
         if call.type != "invocation_expression":
             return None
         recv, name = invocation_name(call, src)
-        if name not in LOOKUPS:
+        if name not in LOOKUPS and not (name in PREDICATE_LOOKUPS and any(
+                a.type == "lambda_expression" for a in call_arguments(call))):
             return None
         r = recv[5:] if recv.startswith("this.") else recv
         if not re.fullmatch(r"\w+", r):
@@ -164,6 +186,12 @@ class CSharpSpec(Spec):
         d = self._decl(ctx, r, call.start_byte)
         if d is None or d[2] or capped(call, r, self.FUNCS, src):
             return None
+        if name in PREDICATE_LOOKUPS:  # a list built inside the loop body is per-item data, not the shared haystack
+            q = call.parent
+            while q is not None and q.type not in LOOP_TYPES and q.type not in self.ANON_FUNCS:
+                q = q.parent
+            if q is not None and q.start_byte <= d[0] <= q.end_byte:
+                return None
         ty, init = d[1], d[3]
         if not (LIST_TYPE_RE.match(ty) or (ty == "var" and LIST_INIT_RE.search(init))):
             return None
@@ -200,6 +228,22 @@ class CSharpSpec(Spec):
                 return (f"string '{text(left, src)}' += inside a loop",
                         "strings are immutable: each += copies the whole string (O(n^2)); use StringBuilder")
             return None
+        loop_vars = set().union(*(f.vars for f in frames))
+        if t == "object_creation_expression":
+            ty = text(n.child_by_field_name("type"), src).split(".")[-1]
+            args = n.child_by_field_name("arguments")
+            init = next((c for c in n.named_children if c.type == "initializer_expression"), None)
+            used = (identifiers(args, src) if args is not None else set()) | (identifiers(init, src) if init is not None else set())
+            if ty in INVARIANT_TYPES and ty != "HttpClient" and not (used & loop_vars) and \
+                    not (ty == "Random" and args is not None and text(args, src).strip("() ")):
+                return (f"new {ty}(...) inside a loop", INVARIANT_TYPES[ty])
+        if t == "invocation_expression":
+            recv, name = invocation_name(n, src)
+            if (recv.split(".")[-1], name) in INVARIANT_FACTORIES:
+                args = n.child_by_field_name("arguments")
+                if not ((identifiers(args, src) if args is not None else set()) & loop_vars):
+                    return (f"{recv.split('.')[-1]}.{name}(...) inside a loop",
+                            "the same object is created on every iteration; create it once before the loop")
         if t == "object_creation_expression" and text(n.child_by_field_name("type"), src) in {"Regex", "System.Text.RegularExpressions.Regex"}:
             loop_vars = set().union(*(f.vars for f in frames))
             if not (identifiers(n.child_by_field_name("arguments"), src) & loop_vars) if n.child_by_field_name("arguments") else True:

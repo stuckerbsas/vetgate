@@ -103,3 +103,64 @@ def analyze(text: str, focuses: list[str], lang: str) -> list[dict]:
                                       "If the CDN is compromised the script runs with full page access; add "
                                       'integrity="sha384-..." crossorigin="anonymous" or self-host it.')))
     return out
+
+
+# ------------------------------------------------------------------ performance (front-end assets in views)
+LOOP_OPEN_RE = re.compile(r"@(?:foreach|forelse|for|while)\b|<%[-=_]?\s*[^%]*(?:\bfor\s*\(|\.forEach\s*\(|\.map\s*\()|"
+                          r"\{\{#each\b|\{%\s*for\b|v-for\s*=|\*ngFor\s*=|\{#each\b")
+LOOP_CLOSE_RE = re.compile(r"@end(?:foreach|forelse|for|while)\b|\{\{/each\}\}|\{%\s*endfor\b|\{/each\}")
+
+
+def perf_analyze(text: str, lang: str) -> list[dict]:
+    """RENDER_BLOCKING_SCRIPT: external <script src> in <head> with no defer / async / type=module.
+    IMG_NOT_LAZY: <img> repeated by a template loop with no loading= attribute (every row's image loads up front)."""
+    out: list[dict] = []
+    module = f"{lang}-performance"
+    starts = [0] + [i + 1 for i, ch in enumerate(text) if ch == "\n"]
+
+    def line_of(pos: int) -> int:
+        lo, hi = 0, len(starts) - 1
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if starts[mid] <= pos:
+                lo = mid
+            else:
+                hi = mid - 1
+        return lo + 1
+
+    head = re.search(r"(?is)<head\b[^>]*>(.*?)</head\s*>", text)
+    if head:
+        for m in re.finditer(r"(?i)<script\b", text[head.start(1):head.end(1)]):
+            pos = head.start(1) + m.start()
+            end = _tag_end(text, pos + 7)
+            attrs = text[pos + 7:end - 1]
+            src = _attr(attrs, "src")
+            typ = (_attr(attrs, "type") or "").lower()
+            if not src or _attr(attrs, "defer") is not None or _attr(attrs, "async") is not None or "module" in typ:
+                continue
+            out.append(_f("RENDER_BLOCKING_SCRIPT", line_of(pos), module, source=f"<script src=\"{src.strip()[:60]}\"> in <head>",
+                          guard="no defer / async", sink="first paint",
+                          reason="The browser stops parsing the page until this script downloads and runs; add "
+                                 "defer (or async / type=module), or move it to the end of <body>.", confidence=0.7))
+    lines = text.split("\n")
+    depth, razor_until = 0, -1
+    for i, ln in enumerate(lines):
+        opened = bool(LOOP_OPEN_RE.search(ln))
+        if opened:
+            depth += 1
+            if re.search(r"@(?:foreach|for|while)\b", ln) and lang == "razor":
+                razor_until = i + 8
+        for m in re.finditer(r"<img\b", ln):
+            end = _tag_end(ln, m.start() + 4)
+            attrs = ln[m.start() + 4:end - 1]
+            in_loop = depth > 0 or i <= razor_until or "v-for" in attrs
+            if in_loop and _attr(attrs, "loading") is None and _attr(attrs, "fetchpriority") is None:
+                out.append(_f("IMG_NOT_LAZY", i + 1, module, source="<img> repeated by a template loop",
+                              guard="no loading=\"lazy\"", sink="initial page load",
+                              reason='Every image of the list is fetched before first paint; add loading="lazy" '
+                                     "(and width / height to avoid layout shift).", confidence=0.6))
+        if LOOP_CLOSE_RE.search(ln):
+            depth = max(0, depth - len(LOOP_CLOSE_RE.findall(ln)))
+        if re.search(r"<%[-_]?\s*\}\s*\)?\s*;?\s*[-_]?%>", ln) and depth > 0:
+            depth -= 1
+    return out

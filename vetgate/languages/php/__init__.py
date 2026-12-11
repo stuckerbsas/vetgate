@@ -28,6 +28,9 @@ def analyze(path: Path, source: bytes, focuses: list[str], options: dict) -> tup
             findings += analyze_blade(source.decode("utf-8", errors="ignore"))
             from .hardening import analyze_blade as blade_hardening
             findings += blade_hardening(source.decode("utf-8", errors="ignore"))
+        if "performance" in focuses:
+            from .qp import blade_perf
+            findings += blade_perf(source.decode("utf-8", errors="ignore"))
         for f in findings:
             f.setdefault("language", NAME)
         return findings, False
@@ -66,6 +69,9 @@ def analyze(path: Path, source: bytes, focuses: list[str], options: dict) -> tup
     if {"quality", "performance"} & set(focuses):  # structure rules (quality) + loop rules (performance)
         from . import performance
         findings += performance.analyze(root, source, options.get("thresholds"), focuses)
+    if {"quality", "practices", "performance"} & set(focuses):
+        from . import qp
+        findings += qp.analyze(root, source, focuses, path)
     from ...web import yield_to
     findings = yield_to(findings)
     findings += foreign

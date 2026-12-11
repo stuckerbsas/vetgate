@@ -68,6 +68,9 @@ def analyze(path: Path, source: bytes, focuses: list[str], options: dict) -> tup
     if {"quality", "performance"} & set(focuses):  # structure rules (quality) + loop rules (performance)
         from . import performance
         findings += performance.analyze(root, source, options.get("thresholds"), focuses)
+    if {"quality", "practices", "performance"} & set(focuses):
+        from . import qp
+        findings += qp.analyze(root, source, focuses, path)
     if "practices" in focuses:
         from . import imports
         findings += imports.analyze(root, source, path)

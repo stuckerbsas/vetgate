@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<!-- FIXTURE-RULES: RENDER_BLOCKING_SCRIPT, IMG_NOT_LAZY -->
+<html lang="en">
+<head>
+  <title>Shop</title>
+  <script src="/js/vendor.js"></script> <!-- EXPECT: RENDER_BLOCKING_SCRIPT -->
+  <script src="/js/app.js" defer></script>
+  <script type="module" src="/js/main.js"></script>
+  <script>window.cfg = {};</script>
+</head>
+<body>
+  <img src="/hero.webp" alt="Hero" width="1200" height="600">
+  <ul>
+    <li v-for="p in products"><img :src="p.img" alt=""></li> <!-- EXPECT: IMG_NOT_LAZY -->
+    <li v-for="p in products"><img :src="p.img" alt="" loading="lazy"></li>
+  </ul>
+  <script src="/js/late.js"></script>
+</body>
+</html>

@@ -5,7 +5,7 @@ preg_* calls in a loop are NOT flagged: PCRE caches compiled patterns per reques
 """
 import re
 
-from ...perf import Frame, Spec, analyze as perf_analyze, identifiers, logic_ops, norm, text
+from ...perf import Frame, Spec, analyze as perf_analyze, identifiers, logic_ops, norm, table_arm, text
 from .common import CALL_TYPES, FUNCTION_LIKE, call_args, call_name
 from .security import DB_RECV_RE, HTTP_METHODS, HTTP_RECV_RE, SQL_FUNCS
 
@@ -62,9 +62,10 @@ class PhpSpec(Spec):
         return {"decls": decls, "models": models}
 
     def decisions(self, n, src):
+        if n.type in {"case_statement", "match_conditional_expression"}:
+            return 0 if table_arm(n) else 1
         if n.type in {"if_statement", "else_if_clause", "for_statement", "foreach_statement", "while_statement",
-                      "do_statement", "catch_clause", "conditional_expression", "case_statement",
-                      "match_conditional_expression"}:
+                      "do_statement", "catch_clause", "conditional_expression"}:
             return 1
         return logic_ops(n)
 

@@ -58,6 +58,28 @@ def capped(call, name: str, funcs: set, src: bytes) -> bool:
     return bool(re.search(rf"\b{re.escape(name)}\.(?:Count|Length|length)\b(?:\(\))?\s*(?:<=?|>=?|==)\s*(?!0\b)[\w.]", body))
 
 
+TABLE_VALUE_TYPES = {"string_literal", "verbatim_string_literal", "integer_literal", "real_literal", "boolean_literal",
+                     "null_literal", "string", "number", "true", "false", "null", "encapsed_string", "integer", "float",
+                     "boolean", "member_access_expression", "identifier", "member_expression", "class_constant_access_expression",
+                     "name", "qualified_name", "interpolated_string_expression", "template_string"}
+RETURN_TYPES = {"return_statement"}
+
+
+def table_arm(n) -> bool:
+    """A switch arm / case that only maps a key to a constant (`X => "x"`, `case X: return "x";`): table-like code,
+    one lookup rather than an independent path to test. Counted once per switch, not per arm."""
+    named = [c for c in n.named_children if c.type != "comment"]
+    if n.type in {"switch_expression_arm", "match_conditional_expression"}:
+        val = named[-1] if named else None
+        return val is not None and val.type in TABLE_VALUE_TYPES
+    body = [c for c in named if c.type not in {"case_switch_label", "switch_label", "constant_pattern", "default_switch_label"}]
+    stmts = [c for c in body if c.type.endswith("statement")]
+    if len(stmts) != 1 or stmts[0].type not in RETURN_TYPES:
+        return False
+    vals = [c for c in stmts[0].named_children if c.type != "comment"]
+    return len(vals) == 1 and vals[0].type in TABLE_VALUE_TYPES
+
+
 def logic_ops(n) -> int:
     """1 when `n` is a binary expression whose operator is a short-circuit / coalesce operator."""
     if n.type != "binary_expression":

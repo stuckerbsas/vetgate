@@ -95,6 +95,9 @@ FACTS: dict[str, tuple[set[str], re.Pattern]] = {
     "js_auth_used": ({".js", ".mjs", ".cjs", ".ts", ".tsx"}, re.compile(
         r"(?i)auth|passport|session|jwt|guard|protect|requireUser|ensureLogged|isLogged|verifyToken|clerk|"
         r"getServerSession|currentUser|apiKey|requireAdmin|permission")),
+    # A request-validation middleware mounted app-wide / on a prefix (REQUEST_BODY_UNVALIDATED stays quiet then).
+    "js_validation_global": ({".js", ".mjs", ".cjs", ".ts"}, re.compile(
+        r"\.\s*use\s*\(\s*(?:['\"`][^'\"`]*['\"`]\s*,\s*)?(?:[\w$]+\s*\.\s*)?\w*(?:[Vv]alidat|celebrate|[Ss]chema)\w*\s*[(,)]")),
 }
 # Lower-case substrings every match of the fact's regex must contain (a superset test: never hides a real match).
 PREFILTER: dict[str, tuple[str, ...]] = {
@@ -117,6 +120,7 @@ PREFILTER: dict[str, tuple[str, ...]] = {
                      "addcookie", "requireauthorization"),
     "js_app_root": ("express", "fastify", "koa", "nestfactory", "createserver", "hono", "listen"),
     "js_global_auth": ("use",),
+    "js_validation_global": ("use",),
     "js_auth_used": ("auth", "passport", "session", "jwt", "guard", "protect", "requireuser", "ensurelogged",
                      "islogged", "verifytoken", "clerk", "getserversession", "currentuser", "apikey", "requireadmin",
                      "permission"),
