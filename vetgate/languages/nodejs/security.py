@@ -707,7 +707,8 @@ def rule_path(node, ctx: Ctx, out):
     for t in targets:
         if _dot_stripped(t, ctx.src):
             continue
-        origin = ctx.taint.expr_taint(t, taint, aliases)
+        with ctx.taint.checked_paths_blocked(scope, node):
+            origin = ctx.taint.expr_taint(t, taint, aliases)
         if origin:
             if origin.startswith("archive entr"):
                 # One extraction loop / callback over archive entries is one issue: report its first filesystem
@@ -767,7 +768,8 @@ def rule_ssrf(node, ctx: Ctx, out):
         return
     guarded = ctx.taint.guarded_names(scope, URL_GUARDS, at=node)
     lead = ctx.taint.tainted_excluding(scope, "leading", guarded)
-    origin = ctx.taint.leading_taint(url, lead, ctx.taint.request_aliases(scope))
+    with ctx.taint.checked_paths_blocked(scope, node):
+        origin = ctx.taint.leading_taint(url, lead, ctx.taint.request_aliases(scope))
     if not origin and u is not None and u.type in {"identifier", "member_expression"} and             node_text(u, ctx.src) not in ctx.taint.request_aliases(scope):
         # options object built in steps or by a helper: its url / uri / baseURL field carries the taint
         origin = ctx.taint.field_taint(lead, u, ("url", "uri", "baseURL"))
@@ -842,7 +844,8 @@ def rule_redirect(node, ctx: Ctx, out):
         return
     guarded = ctx.taint.guarded_names(scope, URL_GUARDS, at=node)
     lead = ctx.taint.tainted_excluding(scope, "leading", guarded)
-    origin = ctx.taint.leading_taint(target, lead, ctx.taint.request_aliases(scope))
+    with ctx.taint.checked_paths_blocked(scope, node):
+        origin = ctx.taint.leading_taint(target, lead, ctx.taint.request_aliases(scope))
     if origin:
         out.append(_f("OPEN_REDIRECT", node, "medium", source=origin, guard="redirect target not restricted to relative paths / allowlist",
                       sink="HTTP redirect (Location)",
@@ -2279,6 +2282,25 @@ def _assigned_later(node, ctx: Ctx, target: str) -> bool:
     return False
 
 
+def _preference_cookie_call(obj, ctx: Ctx) -> bool:
+    """`obj` is the inline options of `res.cookie('theme', v, {...})` / `setCookie` / `cookies.set` whose name is a string literal
+    that names no session / auth cookie (UI preference): its flags do not protect a credential."""
+    if obj is None or obj.type != "object" or obj.parent is None or obj.parent.type != "arguments":
+        return False
+    call = obj.parent.parent
+    if call is None or call.type != "call_expression":
+        return False
+    recv, name = callee(call, ctx.src)
+    if not (name in {"cookie", "setCookie"} or (name == "set" and recv.split(".")[-1] == "cookies")):
+        return False
+    args = call_args(call)
+    first = unwrap(args[0]) if args else None
+    if first is None or first.type != "string" or not any(a.id == obj.id for a in args[1:]):
+        return False
+    cname = node_text(first, ctx.src).strip("'\"`")
+    return bool(cname) and not SESSION_COOKIE_RE.search(cname) and not re.search(r"(?i)csrf|xsrf|user|id$|key|secret|pass|cred", cname)
+
+
 def rule_props(node, ctx: Ctx, out):
     """Object-literal security settings: rejectUnauthorized:false, insecure cookies."""
     if node.type == "pair":
@@ -2310,7 +2332,8 @@ def rule_props(node, ctx: Ctx, out):
                 return
             if key == "httpOnly" and not re.search(r"(?i)session|token|auth|jwt|sid|refresh", ctxt):
                 return
-            out.append(_f("INSECURE_COOKIE", node, "medium", source=f"cookie option {key}: false",
+            pref = _preference_cookie_call(obj, ctx)  # named UI-preference cookie: kept as a low note, the name may still hide a credential
+            out.append(_f("INSECURE_COOKIE", node, "low" if pref else "medium", source=f"cookie option {key}: false",
                           guard=("cookie sent over plain HTTP" if key == "secure" else "auth/session cookie readable from JavaScript"),
                           sink="browser cookie", reason="secure:false leaks the session over HTTP; httpOnly:false on a session cookie lets any XSS steal it."))
     elif node.type == "assignment_expression":
