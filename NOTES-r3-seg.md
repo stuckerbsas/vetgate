@@ -112,3 +112,40 @@ apps without a `.env.local` reader (intended). Scan time 5752 s vs 5214 s baseli
 - Blade / EJS raw output: only user-content field names are reported; `Str::markdown($x)` and other non-sanitizer
   calls stay unreported.
 - CSRF_MISSING, IDOR_UNSCOPED_LOOKUP, UNSAFE_FILE_UPLOAD, SECURITY_HEADER_MISSING untouched beyond X-Frame.
+
+## Round 4 (owner decisions + seguridad-traps-r4.md)
+
+Owner decisions: gitignored config files are analyzed again (secrets reported, low). AUTH_NO_RATE_LIMIT already
+reports only sign-in / reset / OTP / token endpoints (unchanged; every set-C/D hit is a real `POST /login`).
+
+Done: `vetgate/sec_r4.py` (new) - card number / CVV in log calls (any source, object literals), admin decisions on a
+client-sent role (body / query / header), credential files chmod-ed / created with "others" bits, C# request body
+bound to a DbSet entity and saved whole (MASS_ASSIGNMENT_ROLE, medium). Refinements in sec_r3.refine: Laravel route
+files required inside auth groups (all load sites must be guarded), role copied from a looked-up / literal-created
+record, preference cookies (exact names, the call that spans the line), `err.expose ? err.message`, webhook signature
+400s, 4xx client messages when every try call resolves to a same-file function with literal throws and no I/O, C#
+switch-literal ORDER BY, C# CSRF only with an ambient credential (cookie / Identity / session / Windows / IIS /
+certificate / basic) in a whole app. Admin write routes without auth: low -> medium.
+Not done (conflict): IDOR quiet on the DTO shape. The trap notes say a DTO does not make an unscoped lookup safe and
+keeping the low finding is defensible; left as is.
+
+Set C (now tuned on): det 72% -> 74%, FA 68% -> 41% (17/41), medium+ FA 0%. All but one remaining FA = AUTH_NO_RATE_LIMIT.
+Set D (fresh agent, 89 cases, scored once on aad806e): base det 77% (30/39) FA 72% (36/50) -> r4 det 92% (36/39)
+FA 70% (35/50), medium+ FA 0%. Without AUTH_NO_RATE_LIMIT: base 48% (24/50) -> r4 38% (19/50).
+Set D FA rules (r4): AUTH_NO_RATE_LIMIT 30, EXCEPTION_DETAILS_IN_RESPONSE 6, ADMIN_ROUTE_NO_ROLE 6,
+SECURITY_HEADER_MISSING 5, SQL_INJ 2, UNSAFE_FILE_UPLOAD 1. Not tuned on D.
+
+Threshold (FA any level <= 5%) not met. Gate / drop proposals with cost:
+- AUTH_NO_RATE_LIMIT: drop from the security area or make it opt-in. Cost: 9 of 11 CWE-307 benchmark cases
+  (note-level detection 95% -> 93%); set C FA 41% -> 2%, set D 70% -> 38%.
+- The rest on D (EXCEPTION_DETAILS, ADMIN_ROUTE_NO_ROLE, SECURITY_HEADER_MISSING) needs a look at D's shapes, which
+  would make D a tuning set; a set E would be needed for a clean final number.
+
+Final checks (c065795 + docs): benchmark (on aad806e; later commits only narrow suppressions) warning 73% FA 1%,
+note 95% FA 3%, 0 cases changed. Noise vs 856ce04: new 5 (dvws CORS x2, dvcsharp TokenSecret, juice-shop master
+password challenge, vulnerable-node EJS body: all real), lost 2 (ENV_GITIGNORE_GAP on Express apps without a
+`.env.local` reader). Kryoss: nothing new or lost (the GpoExpectedSetEngine.Compute false alarm is gone; gitignored
+appsettings secrets reported again). Scan time 6298 s vs 5214 s baseline build (shared machine).
+Tests: test_r3_seg 106 passed; targeted files 462 passed apart from an intermittent Windows `PermissionError`
+when pytest spawns vg.py (passes on rerun); run_fixtures all green (one fixture line changed: the Express `theme`
+cookie is SAFE now).
