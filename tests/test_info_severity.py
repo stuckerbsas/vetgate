@@ -1,6 +1,7 @@
 """Informational severity ("info", owner decision 0.15): shown in the full report (text / json / sarif), never shown to
 the agent (post-edit hook, compact), never counted in total_findings and never failing a run.
-AUTH_NO_RATE_LIMIT is the first info rule."""
+AUTH_NO_RATE_LIMIT is the first info rule. The hook calls here are the default (Bash hook) path, hints=False; the
+post-edit hint on login / reset endpoints is covered in test_hook_hints.py."""
 import json
 from pathlib import Path
 
