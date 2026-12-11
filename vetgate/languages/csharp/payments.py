@@ -75,9 +75,13 @@ def units(root, src: bytes, path=None) -> tuple[list[Unit], str]:
                 roots, money = _params(a.child_by_field_name("parameters"), src)
                 lam_body = a.child_by_field_name("body")  # guard = route + lambda signature, not what the body does
                 head_end = lam_body.start_byte if lam_body is not None else n.end_byte
+                # chained filters on the endpoint: `.AddEndpointFilter<WebhookSignatureFilter>()` after the Map call
+                tail = src[n.end_byte:n.end_byte + 400].decode("utf-8", errors="ignore").split(";")[0]
+                tail = tail if tail.lstrip().startswith(".") else ""
                 out.append(Unit(name=name, context=f"{route} {stem}", text=slice_unit(masked, body),
                                 line=body.start_point[0] + 1, endpoint=True, roots=roots | {"Request", "HttpContext"},
-                                money=money, guard_text=src[n.start_byte:head_end].decode('utf-8', errors='ignore')[:300]))
+                                money=money, guard_text=src[n.start_byte:head_end].decode('utf-8', errors='ignore')[:300]
+                                + " " + tail))
             elif a.type in {"identifier", "member_access_expression"}:
                 groups[node_text(a, src).split(".")[-1]] = route
     for n in iter_nodes(root):
@@ -104,7 +108,48 @@ def units(root, src: bytes, path=None) -> tuple[list[Unit], str]:
     return out, file_text
 
 
+def _request_helpers(units_in: list[Unit]) -> list[Unit]:
+    """A same-file method that an endpoint calls with request data (`_pricing.CreateOrderAsync(userId, command, ct)`)
+    handles that request: the parameter at the argument's position becomes a request root of the method, which is
+    then checked like the endpoint (with the endpoint's route / class context). Copies: only the payment rules see
+    the promoted helpers (the other rules keep the real endpoints)."""
+    from dataclasses import replace
+    from ...money import _top_args
+    out = [replace(u, roots=set(u.roots), money=set(u.money)) for u in units_in]
+    eps = [u for u in out if u.endpoint]
+    for u in out:
+        if u.endpoint or not u.name:
+            continue
+        head = u.text[:u.text.find("{")] if "{" in u.text else u.text[:300]
+        pm = re.search(r"\b" + re.escape(u.name) + r"\s*(?:<[^<>()]*>)?\s*\(", head)
+        if not pm:
+            continue
+        close = head.rfind(")")
+        params = _top_args(head[pm.end():close]) if close > pm.end() else []
+        for ep in eps:
+            for cm in re.finditer(r"(?:\.|\b)" + re.escape(u.name) + r"\s*\(", ep.text):
+                k = cm.end() - 1
+                depth, j = 0, k
+                while j < len(ep.text):
+                    depth += ep.text[j] == "("
+                    depth -= ep.text[j] == ")"
+                    if depth == 0:
+                        break
+                    j += 1
+                args = _top_args(ep.text[k + 1:j])
+                for i, a in enumerate(args):
+                    first = re.match(r"\s*(\w+)", a)
+                    if first and first.group(1) in ep.roots and i < len(params):
+                        typ_name = re.findall(r"[A-Za-z_]\w*", params[i].split("=")[0])
+                        if typ_name and not SERVICE_TYPE_RE.match(typ_name[0]):
+                            u.roots.add(typ_name[-1])
+                if u.roots:
+                    u.endpoint = True
+                    u.context = f"{u.context} {ep.context}"
+    return out
+
+
 def analyze(root, src: bytes, path=None) -> list[dict]:
     us, file_text = units(root, src, path)
     from ...web import analyze_units as web_units
-    return analyze_units(us, file_text, MODULE) + web_units(us, file_text, "csharp", MODULE, path=path)
+    return analyze_units(_request_helpers(us), file_text, MODULE, path) + web_units(us, file_text, "csharp", MODULE, path=path)

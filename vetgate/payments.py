@@ -66,7 +66,8 @@ LOW_CONTEXT_RE = re.compile(r"(?i)admin|donat|\btips?\b|top_?up|deposit|refund|m
                             r"back_?office|Roles\s*=")
 WEBHOOK_WORDS = {"webhook", "webhooks", "notification", "notifications", "notify", "ipn", "callback", "callbacks"}
 PAYMENT_WORDS = {"payment", "payments", "stripe", "mercadopago", "mercado", "pago", "mp", "paypal", "braintree",
-                 "adyen", "razorpay", "mollie", "paddle", "checkout", "charge", "charges", "invoice", "invoices"}
+                 "adyen", "razorpay", "mollie", "paddle", "checkout", "charge", "charges", "invoice", "invoices",
+                 "billing"}
 
 
 def _checkout_context(unit: Unit) -> bool:
@@ -216,6 +217,7 @@ class Tracker:
     def __init__(self, unit: Unit):
         self.text = unit.text
         self.roots = set(unit.roots)
+        self._given = set(unit.roots)
         self.money = set(unit.money)
         self.product_ref = False
         self._propagate()
@@ -266,7 +268,9 @@ class Tracker:
             for r, start, segs, end, lams in list(self.chains(t)):
                 if set(tokens(" ".join(segs))) & {"product", "products", "sku", "skus", "plan", "item", "items",
                                                    "variant", "course", "ticket", "cart", "line", "lines", "offer",
-                                                   "package", "productid", "lineitems"}:
+                                                   "package", "productid", "lineitems", "order", "orderid", "booking",
+                                                   "reservation", "subscription", "invoice", "trip", "ride", "rental",
+                                                   "enrollment", "seat", "room", "shipment", "event"}:
                     self.product_ref = True
                 for ps in lams:
                     self.product_ref = True
@@ -285,7 +289,7 @@ class Tracker:
             for m in PHP_MAP_RE.finditer(t):
                 stmt = t[m.start():t.find(";", m.end()) if ";" in t[m.end():] else len(t)]
                 if any(True for _ in self.chains(stmt)):
-                    for p in _lambda_params(f"({m.group(1)}) =>"):
+                    for p in _lambda_params(f"({m.group(1) or m.group(2) or ''}) =>"):
                         self.roots.add(p)
             for m in DESTRUCT_RE.finditer(t):
                 rhs = _rhs(t, m.end())
@@ -297,7 +301,14 @@ class Tracker:
                 if lhs in KEYWORDS:
                     continue
                 rhs = _rhs(t, m.end())
-                if self.money_use(rhs) and lhs not in self.roots:
+                mu = self.money_use(rhs)
+                if mu and lhs not in self.roots:
+                    self.money.add(lhs)
+                elif mu and lhs not in self._given and re.search(
+                        r"[*+/]|\s-\s|(?:\.|->)\s*(?:reduce|sum|Sum|Aggregate)\s*\(", rhs):
+                    # bound as a request alias on an earlier pass (`items.reduce(...)` starts with a request root), but
+                    # it is arithmetic over request prices: a money value
+                    self.roots.discard(lhs)
                     self.money.add(lhs)
                 elif self.starts_with_root(rhs) or (DESER_RE.search(rhs) and any(True for _ in self.chains(rhs))):
                     self.roots.add(lhs)
@@ -496,7 +507,21 @@ def _bounded_tips(text: str) -> set[str]:
     return out
 
 
-def client_trusted_price(unit: Unit, module: str) -> list[dict]:
+PRICED_ENTITY_RE = re.compile(r"\b(?:class|record|interface|model|type|table|CREATE\s+TABLE)\s+[\[\"`]?\w*(?:Product|Catalog|"
+                              r"Sku|PriceList|PricePlan|Plan|MenuItem|Course|Ticket|Offer|Variant|products|plans|"
+                              r"catalog|prices)\w*", re.I)
+
+
+def _project_priced(path) -> bool:
+    """Some project file declares a priced entity (product, catalog, SKU, plan, price list...)."""
+    from .projectdefs import sources
+    for _p, _lang, t in (sources(path) or []):
+        if PRICED_ENTITY_RE.search(t):
+            return True
+    return False
+
+
+def client_trusted_price(unit: Unit, module: str, path=None) -> list[dict]:
     if not unit.endpoint:
         return []
     # a refund amount is typed by staff on purpose: once the handler bounds it by what was captured
@@ -620,6 +645,11 @@ def client_trusted_price(unit: Unit, module: str) -> list[dict]:
     # a client money local stored / sent: also where it was taken from the request (`$fee = (int) $data['fee']`),
     # the line the fix goes on
     # (only for a low finding: the medium / high ones keep their single line)
+    # nothing priced (no product / item / plan / order reference in the request, no catalog lookup, no line items,
+    # no priced entity in the project): the amount is the operation's own parameter ("charge this account this
+    # amount"), not a price the server should own; only a payment-provider field keeps it
+    if not tr.product_ref and not catalog and not _project_priced(path):
+        best = {ln: v for ln, v in best.items() if v[0] in ("provider", "passthrough")}
     for line, (kind, key, expr) in list(best.items()):
         low = catalog or low_ctx or (kind == "persist" and not tr.product_ref)
         if low and kind in ("provider", "persist") and expr in tr.money and expr not in tr.roots:
@@ -630,6 +660,113 @@ def client_trusted_price(unit: Unit, module: str) -> list[dict]:
                         emit(am.start(), key, expr, kind)
                     break
     return [build(line, *best[line]) for line in sorted(best)]
+
+
+# ------------------------------------------------------------------ CLIENT_TRUSTED_PRICE: price attributes (K3)
+
+# what gives an amount its value: the same number in another currency, billing interval or minor-unit exponent is
+# another price
+PRICE_ATTR_TOKENS = {"currency", "currencies", "interval", "period", "exponent", "denomination", "cadence",
+                     "frequency"}
+ATTR_NOT = {"id", "ids", "count", "start", "end", "days", "format", "display", "symbol", "name", "preferred",
+            "locale", "trial"}
+LOOKUP_VERBS = {"get", "find", "load", "fetch", "lookup", "resolve", "select", "where", "first", "single", "query",
+                "search", "retrieve", "quote", "convert", "price", "prices", "calculate", "compute", "any"}
+PAY_VERBS = {"charge", "capture", "pay", "subscribe", "checkout", "bill", "authorize", "authorise"}
+WRITE_VERBS = {"create", "update", "change", "start", "upgrade", "downgrade", "renew", "process", "place", "add"}
+PAY_NOUNS = {"subscription", "subscriptions", "payment", "payments", "invoice", "order", "charge", "intent", "session",
+             "checkout", "plan", "billing"}
+SUB_CALL_TOKENS = {"subscription", "subscriptions", "subscribe", "charge", "payment", "pay", "invoice", "checkout",
+                   "capture", "price", "billing", "plan"}
+
+
+def _attr_name(name: str) -> bool:
+    toks = set(tokens(name.lstrip("$")))
+    return bool(toks & PRICE_ATTR_TOKENS) and not toks & ATTR_NOT
+
+
+def _attr_use(tr: "Tracker", s: str) -> str | None:
+    for r, start, segs, end, _ in tr.chains(s):
+        if segs and _attr_name(segs[-1]) or not segs and _attr_name(r):
+            return s[start:end].strip()
+    return None
+
+
+def client_price_attribute(unit: Unit, module: str) -> list[dict]:
+    """A request field that changes what an amount is worth (currency, billing interval / period, minor-unit
+    exponent) lands next to a server price in a provider call, a charge / subscription call or a persisted order.
+    Quiet when the handler compares that field with a server value or uses it to select the price
+    (`p.Currency == dto.Currency` inside the price lookup)."""
+    if not unit.endpoint:
+        return []
+    ctx = tokens(unit.name + " " + unit.context)
+    if set(ctx) & {"refund", "refunds", "refunded", "admin"}:
+        return []
+    charges = _charge_calls(unit.text)
+    if not charges and not _checkout_context(unit) and not set(ctx) & {"billing", "plan", "plans", "pricing"}:
+        return []
+    tr = Tracker(unit)
+    if not tr.roots:
+        return []
+    text = unit.text
+    provider = bool(PROVIDER_RE.search(text))
+    persist = bool(PERSIST_RE.search(text))
+    # guard: the field is compared with a non-literal (a server value) or selects the price
+    for ln in text.splitlines():
+        u = _attr_use(tr, ln)
+        if not u:
+            continue
+        k = ln.find(u)
+        call = _enclosing_call(ln, k) if k >= 0 else None
+        if call and set(tokens(call)) & LOOKUP_VERBS:
+            return []  # the price is selected by it: `GetPriceAsync(dto.ProductId, dto.Currency)`
+        if re.search(r"\bEquals\s*\(|==|!=|===|!==|\bstrcasecmp|\bstrcmp|\blocaleCompare", ln):
+            rest = ln.replace(u, " ")
+            if not re.search(r"(?:==|!=)=?\s*(?:['\"][^'\"]*['\"]|null|undefined)\s*(?:\)|&&|\|\||;|$)", rest) or \
+                    re.search(r"\bEquals\s*\(", ln):
+                return []
+    hits = []
+    for m in KEY_RE.finditer(text):
+        key, op = m.group("key"), m.group("op")
+        if not _attr_name(key):
+            continue
+        before = text[:m.start("key")].rstrip(" \t'\"@:")
+        if m.group("pre") == "$" or re.search(r"\b(?:var|let|const|string|auto)\s*$", before):
+            continue
+        if op == ":" and not re.search(r"(?:[{,(\[]|^|\n)\s*$", before[-40:] if before else ""):
+            continue
+        rhs = _rhs(text, m.end())
+        u = _attr_use(tr, rhs)
+        if u and (provider or persist):
+            hits.append((m.start("key"), key, u, "provider" if provider else "persist"))
+    for cm in re.finditer(r"([A-Za-z_]\w*)\s*\(", text):
+        ct = set(tokens(cm.group(1)))
+        if cm.start() < text.find("{") or ct & LOOKUP_VERBS or not (ct & PAY_VERBS or (
+                ct & WRITE_VERBS and ct & PAY_NOUNS)):
+            continue
+        end = _balanced(text, cm.end() - 1)
+        u = _attr_use(tr, text[cm.end():end - 1])
+        if u:
+            hits.append((cm.start(), cm.group(1), u, "charge"))
+    out, seen = [], set()
+    for pos, key, u, kind in sorted(hits):
+        line = _line_at(unit, pos)
+        if line in seen:
+            continue
+        seen.add(line)
+        sev = "low" if kind == "persist" or LOW_CONTEXT_RE.search(unit.name + " " + unit.context) else "medium"
+        f = make_finding(
+            "CLIENT_TRUSTED_PRICE", line, severity=sev, confidence=0.6,
+            source=f"request value {short(u, 60)} in {unit.name or 'handler'}",
+            guard="currency / interval from the request, not from the record that holds the price",
+            sink=(f"payment provider field {key}" if kind == "provider" else
+                  f"payment call {key}(...)" if kind == "charge" else f"persisted order field {key}"),
+            reason="The amount is the server's, but its unit is the client's: the same number in a weaker currency "
+                   "(or a yearly plan billed at the monthly price) is a large discount. Load amount and currency / "
+                   "interval together from the product / plan / price record, or reject a client value that differs.")
+        f["module"] = module
+        out.append(f)
+    return out
 
 
 # ------------------------------------------------------------------ PAYMENT_WEBHOOK_UNVERIFIED
@@ -645,6 +782,20 @@ MARK_PAID_RE = re.compile(
     r"\b(?:mark\w*(?:paid|approved|complete\w*)(?:Async)?|fulfill\w*order\w*|complete\w*order\w*|approve\w*order\w*|"
     r"confirm\w*order\w*)\s*\(|"
     r"\bSET\s+\[?\w*status\w*\]?\s*=\s*'" + PAID_VALUES + "'")
+# what else a forged "payment succeeded" buys: a subscription / account activated, goods fulfilled, credits added
+ACT_VALUES = r"(?:active|activated|fulfilled|provisioned)"
+ACT_RE = re.compile(
+    r"(?i)(?<![\w$])['\"]?(?:is_?)?(?:active|activated|fulfilled|provisioned)['\"]?\s*\]?\s*"
+    r"(?:=>|:(?!:)|=(?![=>]))\s*(?:true\b|1\b)|"
+    r"(?<![\w$])['\"]?(?:\w*_)?(?:status|state)\w*['\"]?\s*\]?\s*(?:=>|:(?!:)|=(?![=>]))\s*(?:['\"]" + ACT_VALUES +
+    r"['\"]|[A-Za-z_][\w.]*(?:\.|::)" + ACT_VALUES + r"\b)|"
+    r"(?<![\w$])\w*(?:credits?|balance|wallet)\w*['\"]?\s*(?:\+=|=\s*[\w$.>\-]*(?:credits?|balance)\w*\s*\+)|"
+    r"increment\s*\(\s*['\"]\w*(?:credit|balance|wallet)")
+# a verb call: `_subscriptions.ActivateAsync(`, `fulfillOrder(`, `creditWallet(` (case kept: `shipping(` is not `ship`)
+ACT_CALL_RE = re.compile(r"(?:(?<=[.>])|(?<![\w$]))(?:[Aa]ctivate|[Ff]ulfil{1,2}|[Pp]rovision|[Uu]nlock|[Gg]rant|"
+                         r"[Cc]redit|[Dd]eliver|[Ss]hip)(?:[A-Z_]\w*)?\s*\(")
+DECL_BEFORE_RE = re.compile(r"(?:\bfunction|\bdef|\bpublic|\bprivate|\bprotected|\binternal|\bstatic|\bvoid|\bTask(?:<[^>]*>)?|"
+                            r"\basync)\s+$")
 STATUS_KEY_RE = re.compile(r"(?i)(?<![\w$])['\"]?(?:\w*_)?(?:status|state)\w*['\"]?\s*\]?\s*(?:=>|:(?!:)|=(?![=>]))\s*")
 READ_CONTEXT_RE = re.compile(r"(?i)\bwhere\b|\.where|find\w*\s*\(|filter|count\w*\s*\(|select|==|!=|\bif\b|\bcase\b")
 # a response body / log line, not a write: res.json({ status: 'success' }), return Ok(new { status = "ok" })
@@ -655,7 +806,7 @@ LOCAL_DECL_RE = re.compile(r"(?i)\b(?:var|let|const|string|auto|dynamic)\s+$")
 SIGNATURE_RE = re.compile(
     r"(?i)construct_?event|verify\w*signature|validate\w*signature|check\w*signature|signature\w*(?:valid|verif)|"
     r"is_?valid_?signature|createHmac|hash_hmac|HMACSHA(?:1|256|512)|new\s+HMAC|HmacSha256|timingSafeEqual|"
-    r"hash_equals|FixedTimeEquals|x-signature|verify-webhook-signature|WebhookSignature|stripe-signature|"
+    r"hash_equals|FixedTimeEquals|verify-webhook-signature|WebhookSignature|"
     r"validateRequest|verifyNotification|verify_?webhook|"
     r"VerifyWebhook|IsValidNotification|validateWebhook")
 FETCH_RE = re.compile(
@@ -697,7 +848,216 @@ def _secret_used(text: str) -> bool:
     return False
 
 
-def payment_webhook_unverified(unit: Unit, file_text: str, module: str) -> list[dict]:
+# a signature header passed to something that checks it (a verifier call, an HMAC compare), not only tested for presence
+SIG_HEADER_RE = re.compile(r"(?i)['\"](?:x-)?[\w-]*signature[\w-]*['\"]")
+PRESENCE_CALL_RE = re.compile(r"(?i)(?:ContainsKey|IsNullOrEmpty|IsNullOrWhiteSpace|isset|empty|has|hasHeader|exists|"
+                              r"includes|log\w*|Log\w*|info|warn|debug|error|Any)\s*\($")
+STRONG_VERIFY_RE = re.compile(
+    r"(?i)construct_?event|createHmac|hash_hmac|HMACSHA(?:1|256|512)|new\s+HMAC|HmacSha256|HMAC\w*\.HashData|"
+    r"timingSafeEqual|hash_equals|FixedTimeEquals|verify-webhook-signature|verify\w*signature|validate\w*signature|"
+    r"verifyHeader|verify_?webhook|VerifyWebhook|validateWebhook|IsValidNotification|verifyNotification|"
+    r"Signature\w*\s*\.\s*Verify\w*\s*\(")
+
+
+KEYWORD_HEAD_RE = re.compile(r"(?:if|while|for|foreach|switch|return|await|typeof|unless|elseif|catch|when|not|and|or|"
+                             r"Boolean|String|Number|bool|string)\s*\($")
+
+
+def _enclosing_call(line: str, pos: int) -> str | None:
+    """Name of the innermost call whose argument list holds line[pos] ('' for a bare parenthesis), None: no call."""
+    depth = 0
+    for k in range(pos - 1, -1, -1):
+        c = line[k]
+        if c == ")":
+            depth += 1
+        elif c == "(":
+            if depth == 0:
+                head = re.search(r"([A-Za-z_$][\w$]*)\s*(?:<[^<>()]*>)?\s*$", line[:k])
+                return line[:k + 1][head.start(1):] if head else ""
+            depth -= 1
+    return None
+
+
+def _sig_header_checked(text: str) -> bool:
+    """The signature header (or a local holding it) is an argument of a call that is not a presence / log check."""
+    names = set()
+    for m in SIG_HEADER_RE.finditer(text):
+        ls = text.rfind("\n", 0, m.start()) + 1
+        le = text.find("\n", m.end())
+        line = text[ls:le if le >= 0 else len(text)]
+        call = _enclosing_call(line, m.start() - ls)
+        outer = call
+        if call is not None and re.match(r"(?i)(?:get|header|Get|headers?)\($", call.split(".")[-1].split("->")[-1]):
+            outer = _enclosing_call(line, line.find(call) if call in line else 0)
+        if outer and not PRESENCE_CALL_RE.search(outer) and not KEYWORD_HEAD_RE.match(outer) and \
+                not re.match(r"(?i)(?:get|header|headers?)\($", outer.split(".")[-1].split("->")[-1]):
+            return True
+        am = re.search(r"(?:\b(?:var|let|const|string|StringValues)\s+|(?<![\w$.>]))(\$?[A-Za-z_]\w*)\s*(?::\s*\w+\s*)?="
+                       r"(?![=>])[^;\n]*$", line[:m.start() - ls])
+        if am:
+            names.add(am.group(1))
+        om = re.search(r"\bout\s+(?:var\s+|\w+\s+)?(\w+)", line[m.end() - ls:])
+        if om:
+            names.add(om.group(1))
+    for v in names:
+        for um in re.finditer(r"(?<![\w$.>])" + re.escape(v) + r"\b(?!\s*=[^=>])", text):
+            ls = text.rfind("\n", 0, um.start()) + 1
+            le = text.find("\n", um.end())
+            line = text[ls:le if le >= 0 else len(text)]
+            lm = re.search(r"([\w$.\]\)'\"]+)\s*(?:[!=]==?)\s*$", line[:um.start() - ls])
+            rm = re.match(r"\s*(?:[!=]==?)\s*([\w$.\[('\"]+)", line[um.end() - ls:])
+            other = (lm.group(1) if lm else "") or (rm.group(1) if rm else "")
+            if other and not re.fullmatch(r"(?i)null|undefined|nil|none|''|\"\"|0|false|true|string\.Empty|"
+                                          r"['\"][^'\"]*['\"]?", other):
+                return True  # compared with a computed value
+            call = _enclosing_call(line, um.start() - ls)
+            if call and not PRESENCE_CALL_RE.search(call) and not KEYWORD_HEAD_RE.match(call):
+                return True
+    return False
+
+
+FRAMEWORK_ATTRS = {"HttpPost", "HttpGet", "HttpPut", "HttpPatch", "HttpDelete", "Route", "ApiController", "FromBody",
+                   "FromHeader", "FromQuery", "FromRoute", "AllowAnonymous", "Authorize", "ServiceFilter", "TypeFilter",
+                   "Consumes", "Produces", "ProducesResponseType", "IgnoreAntiforgeryToken", "EnableCors",
+                   "DisableRequestSizeLimit", "RequestSizeLimit", "Function", "HttpTrigger", "AddEndpointFilter",
+                   "express", "json", "raw", "text", "urlencoded", "bodyParser", "ApiExplorerSettings", "typeof",
+                   "AuthorizationLevel", "EnableRateLimiting", "Tags", "WithName", "WithTags", "Produces",
+                   "ValidateAntiForgeryToken", "Area", "Name"}
+
+
+def _verifier_name(name: str) -> bool:
+    toks = set(tokens(name))
+    if toks & {"signature", "signatures", "signed", "hmac"}:
+        return True
+    return bool(toks & {"verify", "verifier", "verification", "validate", "validator"}) and bool(
+        toks & {"webhook", "webhooks", "stripe", "paypal", "provider", "payment", "payments", "mp", "mercadopago",
+                "paddle", "adyen", "braintree", "notification", "ipn", "event", "events", "callback", "origin"})
+
+
+def _decl_bodies(path, lang: str, name: str, file_text: str) -> list[str]:
+    """Bodies of the class / function / const named `name` (also `nameAttribute`) in this file and the project."""
+    from .projectdefs import sources
+    pat = re.compile(r"\b(?:class|record|struct)\s+" + re.escape(name) + r"(?:Attribute)?\b|"
+                     r"\bfunction\s+" + re.escape(name) + r"\s*\(|"
+                     r"(?:\bconst|\blet|\bvar|exports|module\.exports)\s*\.?\s*" + re.escape(name) + r"\s*=")
+    texts = [file_text]
+    for _p, plang, t in (sources(path) or []):
+        if plang == lang and name in t:
+            texts.append(t)
+    out = []
+    for t in texts:
+        for m in pat.finditer(t):
+            b = t.find("{", m.end())
+            if b < 0:
+                continue
+            depth, j = 0, b
+            while j < len(t):
+                if t[j] == "{":
+                    depth += 1
+                elif t[j] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            out.append(t[m.start():j + 1])
+    return out
+
+
+def _wrapper_verifies(name: str, path, lang: str, file_text: str) -> bool:
+    if _verifier_name(name):
+        return True
+    return any(STRONG_VERIFY_RE.search(b) for b in _decl_bodies(path, lang, name, file_text))
+
+
+def _route_literals(unit: Unit) -> list[str]:
+    lits = [x.strip("/").lower() for x in re.findall(r"['\"`]([^'\"`\s]*)['\"`]", unit.context + " " + unit.guard_text)]
+    lits = [x for x in lits if x and not x.startswith(("{", "application"))]
+    out = list(lits)
+    for a in lits:
+        for b in lits:
+            if a != b:
+                out.append(f"{a}/{b}")
+    return out
+
+
+def _prefix_covers(prefix: str, routes: list[str]) -> bool:
+    p = prefix.strip("/").lower()
+    return bool(p) and any(r == p or r.startswith(p + "/") for r in routes)
+
+
+def _mounted_verifier(unit: Unit, path, lang: str, file_text: str) -> bool:
+    """A verifier mounted around the handler outside its own body: an attribute / filter on the action or controller,
+    an endpoint filter, Node middleware in the route slot or on the router (`router.use(verify)`), and, through the
+    project walk, `app.use('/prefix', ..., verify, router)` mounting this file's router or ASP.NET Core
+    `UseMiddleware<T>` scoped to a path prefix of the route. The wrapper counts when its name says so or its
+    declaration verifies a signature (HMAC + constant-time compare, constructEvent...)."""
+    names = [n for n in re.findall(r"[A-Za-z_$][\w$]*", unit.guard_text) if n not in FRAMEWORK_ATTRS and len(n) > 3]
+    for n in dict.fromkeys(names):
+        if _wrapper_verifies(n, path, lang, file_text):
+            return True
+    if lang == "nodejs":
+        for m in re.finditer(r"\b\w+\s*\.\s*use\s*\(([^;]*?)\)\s*;?\s*$", file_text, re.M):
+            args = m.group(1)
+            if re.match(r"\s*['\"`]", args) and not _prefix_covers(re.match(r"\s*['\"`]([^'\"`]*)", args).group(1),
+                                                                  _route_literals(unit) + [""]):
+                continue
+            for n in re.findall(r"(?<![\w$.'\"])([A-Za-z_$][\w$]*)\s*(?=,|$)", args):
+                if n not in FRAMEWORK_ATTRS and _wrapper_verifies(n, path, lang, file_text):
+                    return True
+    from .projectdefs import sources
+    srcs = sources(path)
+    if not srcs or path is None:
+        return False
+    from pathlib import Path
+    stem = Path(str(path)).stem.lower()
+    routes = _route_literals(unit)
+    for p, plang, t in srcs:
+        if plang != lang:
+            continue
+        if lang == "nodejs" and ".use" in t:
+            binds, alias = {}, {}
+            for am in re.finditer(r"([\w$]+)\s+as\s+([\w$]+)|([\w$]+)\s*:\s*([\w$]+)(?=\s*[,}])", t):
+                alias[am.group(2) or am.group(4)] = am.group(1) or am.group(3)
+            for bm in re.finditer(r"(?:\b(?:const|let|var)\s+(\{[^}]*\}|[\w$]+)\s*=\s*require\s*\(\s*['\"]([^'\"]+)['\"]|"
+                                  r"\bimport\s+(\{[^}]*\}|[\w$]+)\s+from\s+['\"]([^'\"]+)['\"])", t):
+                var, mod = (bm.group(1), bm.group(2)) if bm.group(1) else (bm.group(3), bm.group(4))
+                for v in re.findall(r"[\w$]+(?=\s*[,}]|$)", var.split(":")[-1] if "{" not in var else
+                                    ",".join(x.split(" as ")[-1].split(":")[-1] for x in var.strip("{} ").split(","))):
+                    binds[v.strip()] = Path(mod).stem.lower()
+            uses = []
+            for m in re.finditer(r"\b\w+\s*\.\s*use\s*\(([^;]*?)\)\s*;?\s*$", t, re.M):
+                args = m.group(1)
+                pm = re.match(r"\s*['\"`]([^'\"`]*)['\"`]\s*,?", args)
+                prefix = pm.group(1) if pm else None
+                rest = args[pm.end():] if pm else args
+                uses.append((prefix, [x.strip() for x in rest.split(",") if x.strip()]))
+            mounts = [pre for pre, ids in uses if ids and binds.get(ids[-1]) == stem]
+            if not mounts:
+                continue
+            for pre, ids in uses:
+                if pre is not None and not any(mp is not None and (mp.strip("/") + "/").startswith(pre.strip("/") + "/")
+                                               for mp in mounts):
+                    continue
+                for n in ids:
+                    if re.fullmatch(r"[A-Za-z_$][\w$]*", n) and n not in FRAMEWORK_ATTRS and binds.get(n) != stem and \
+                            (_wrapper_verifies(n, path, lang, t) or (n in alias and
+                                                                     _wrapper_verifies(alias[n], path, lang, t))):
+                        return True
+        if lang == "csharp" and "UseMiddleware" in t:
+            for m in re.finditer(r"UseMiddleware\s*<\s*(\w+)\s*>", t):
+                mw = m.group(1)
+                if not _wrapper_verifies(mw, path, lang, t):
+                    continue
+                head = t[max(0, m.start() - 400):m.start()]
+                scope = re.findall(r"(?:StartsWithSegments|StartsWith)\s*\(\s*\"([^\"]+)\"", head)
+                bodies = _decl_bodies(path, lang, mw, t)
+                scope += [x for b in bodies for x in re.findall(r"(?:StartsWithSegments|StartsWith)\s*\(\s*\"([^\"]+)\"", b)]
+                if any(_prefix_covers(s, routes) for s in scope):
+                    return True
+    return False
+
+
+def payment_webhook_unverified(unit: Unit, file_text: str, module: str, path=None) -> list[dict]:
     if not unit.endpoint:
         return []
     name_toks = set(tokens(unit.name + " " + unit.context))
@@ -716,6 +1076,26 @@ def payment_webhook_unverified(unit: Unit, file_text: str, module: str) -> list[
         if RESPONSE_RE.search(line_txt) or LOCAL_DECL_RE.search(text[ls:m.start()]):
             continue
         sinks.append((m.start(), m.group(0)))
+    # activation / fulfilment / credit writes: only on a route / handler / class that names the payment itself
+    act_ok = bool(name_toks & PAYMENT_WORDS)
+    for m in (ACT_RE.finditer(text) if act_ok else ()):
+        ls = text.rfind("\n", 0, m.start()) + 1
+        le = text.find("\n", m.end())
+        line_txt = text[ls:le if le >= 0 else len(text)]
+        if READ_CONTEXT_RE.search(line_txt) and not re.search(r"(?i)\bSET\b|update", line_txt):
+            continue
+        if RESPONSE_RE.search(line_txt) or LOCAL_DECL_RE.search(text[ls:m.start()]):
+            continue
+        sinks.append((m.start(), m.group(0)))
+    first_nl = text.find("\n")
+    for m in (ACT_CALL_RE.finditer(text) if act_ok else ()):
+        ls = text.rfind("\n", 0, m.start()) + 1
+        le = text.find("\n", m.end())
+        line_txt = text[ls:le if le >= 0 else len(text)]
+        if m.start() < first_nl or DECL_BEFORE_RE.search(text[ls:m.start()]) or RESPONSE_RE.search(line_txt):
+            continue
+        sinks.append((m.start(), m.group(0)))
+    sinks.sort()
     tr = None
     body_status = []
     for m in STATUS_KEY_RE.finditer(text):
@@ -732,7 +1112,9 @@ def payment_webhook_unverified(unit: Unit, file_text: str, module: str) -> list[
     if not sinks and not body_status:
         return []
     if SIGNATURE_RE.search(text) or SIGNATURE_RE.search(unit.guard_text) or SIGNATURE_RE.search(file_text) or \
-            (module.startswith("nodejs") and VERIFIER_MW_RE.search(unit.guard_text)) or _secret_used(text + "\n" + unit.guard_text + "\n" + file_text):
+            (module.startswith("nodejs") and VERIFIER_MW_RE.search(unit.guard_text)) or \
+            _secret_used(text + "\n" + unit.guard_text + "\n" + file_text) or _sig_header_checked(text) or \
+            _mounted_verifier(unit, path, module.split("-")[0], file_text):
         return []
     fetch = FETCH_RE.search(text)
     if fetch:
@@ -943,17 +1325,18 @@ def coupon_reuse_race(unit: Unit, file_text: str, module: str) -> list[dict]:
 # ------------------------------------------------------------------ entry point
 
 HINT_RE = re.compile(r"(?i)price|amount|total|discount|cost|fee|tax|coupon|voucher|promo|redeem|paid|approved|"
-                     r"completed|succeeded|captured")
+                     r"completed|succeeded|captured|webhook|notif|ipn|callback")
 
 
-def analyze_units(units: list[Unit], file_text: str, module: str) -> list[dict]:
+def analyze_units(units: list[Unit], file_text: str, module: str, path=None) -> list[dict]:
     if not HINT_RE.search(file_text):
         return []
     out = []
     for u in units:
         try:
-            out += client_trusted_price(u, module)
-            out += payment_webhook_unverified(u, file_text, module)
+            out += client_trusted_price(u, module, path)
+            out += client_price_attribute(u, module)
+            out += payment_webhook_unverified(u, file_text, module, path)
             out += coupon_reuse_race(u, file_text, module)
         except RecursionError:  # pragma: no cover - pathological input
             continue

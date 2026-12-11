@@ -95,7 +95,9 @@ public class AdminInvoicesController : ControllerBase {
         return Ok();
     }
 }""")
-        self.assertEqual(sev(f, "CLIENT_TRUSTED_PRICE"), {"low"})
+        # r4: nothing priced (no product / plan / order reference, no catalog): the amount is the operation's own
+        # parameter, typed by staff, not a client-controlled price
+        self.assertEqual(sev(f, "CLIENT_TRUSTED_PRICE"), set())
 
     def test_stripe_signature_verified_webhook(self):
         f = code("webhooks.ts", """
