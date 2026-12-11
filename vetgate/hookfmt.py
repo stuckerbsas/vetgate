@@ -381,7 +381,9 @@ HINT_ENDPOINTS = {"login", "reset"}
 
 
 def is_hint(f: dict) -> bool:
-    return f.get("severity") == "info" and f.get("rule") in HINT_RULES and f.get("hint_endpoint") in HINT_ENDPOINTS
+    """`hint_only` (hook-only emission, web.py): a hint even when a [severity] override raised the rule."""
+    return (f.get("severity") == "info" or bool(f.get("hint_only"))) and f.get("rule") in HINT_RULES \
+        and f.get("hint_endpoint") in HINT_ENDPOINTS
 
 
 def hint_marker(rule: str) -> str:

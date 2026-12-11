@@ -145,7 +145,7 @@ def analyze(path: Path, payload: dict, hints: bool = False):
     # shown, apart, as a non-blocking hint (post-edit hook)
     from .hookfmt import is_hint
     hint_cands = [f for f in findings if hints and not f.get("xfile") and is_hint(f)]
-    findings = [f for f in findings if f.get("severity") != "info"]
+    findings = [f for f in findings if f.get("severity") != "info" and not f.get("hint_only")]
     # cross-file findings sit at a line of ANOTHER file (the callee of what this edit calls): shown apart, never mixed
     # with this file's own lines (fingerprints, changed-line filter, streaks all refer to this file)
     cross = [f for f in findings if f.get("xfile")]

@@ -140,3 +140,45 @@ def test_compact_and_exit_code_unchanged(tmp_path, capsys):
     rc = cli.main([str(p), "--focus", "all", "--format", "compact", "--no-config", "--no-baseline"])
     out = capsys.readouterr().out
     assert out.strip() == "OK" and rc == 0
+
+
+def test_severity_override_never_turns_the_hint_into_a_finding(tmp_path, home):
+    p = _file(tmp_path, FORGOT, SQLI)
+    (tmp_path / "app" / ".vetgate.toml").write_text('[severity]\nAUTH_NO_RATE_LIMIT = "medium"\n', encoding="utf-8")
+    plain = _bash(p, tmp_path, "s-bash")
+    hinted = _post(p, tmp_path, "s-post")
+    assert "AUTH_NO_RATE_LIMIT" not in plain and len(_hints(hinted)) == 1
+    assert "\n".join(ln for ln in hinted.splitlines() if "hint (" not in ln) == plain
+
+
+def test_post_edit_entry_point_emits_the_hint(tmp_path, home, monkeypatch, capsys):
+    import io
+    p = _file(tmp_path, FORGOT)
+    payload = {"session_id": "s-run", "cwd": str(tmp_path), "tool_input": {"file_path": str(p)}}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    assert hook.main() == 0
+    ctx = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+    assert ctx.startswith("vetgate auth.js: hint (non-blocking): AUTH_NO_RATE_LIMIT @ L3 (password reset)")
+
+
+CS_LOGIN = """public class AccountController : ControllerBase {
+  [HttpPost("login")]
+  public async Task<IActionResult> Login(LoginDto d) {
+    var r = await _s.PasswordSignInAsync(d.Email, d.Password, false, lockoutOnFailure: false);
+    return Ok();
+  }
+}
+"""
+PHP_LOGIN = ("<?php\nclass AccountController {\n"
+             "  public function login($request) { return check($request->password); }\n}\n")
+
+
+@pytest.mark.parametrize("name,code,line", [("AccountController.cs", CS_LOGIN, 4),
+                                            ("AccountController.php", PHP_LOGIN, 3)])
+def test_hint_in_csharp_and_php(tmp_path, home, name, code, line):
+    d = tmp_path / "app" / "src"
+    d.mkdir(parents=True)
+    p = d / name
+    p.write_text(code, encoding="utf-8")
+    hints = _hints(_post(p, tmp_path))
+    assert len(hints) == 1 and f"AUTH_NO_RATE_LIMIT @ L{line} (login)" in hints[0]

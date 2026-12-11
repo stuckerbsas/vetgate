@@ -597,6 +597,8 @@ def auth_no_rate_limit(unit: Unit, file_text: str, lang: str, module: str, decla
               module)
     if kind:
         f["hint_endpoint"] = kind
+    if hint_only:
+        f["hint_only"] = True  # emitted only for the hint: never a low / blocking finding, whatever [severity] says
     return [f]
 
 
