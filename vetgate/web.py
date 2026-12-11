@@ -354,6 +354,14 @@ def _low(rule: str, line: int, source: str, guard: str, sink: str, reason: str, 
     return f
 
 
+def _info(rule: str, line: int, source: str, guard: str, sink: str, reason: str, module: str) -> dict:
+    """Informational heuristic (owner decision, 0.15): full report only, never shown to the agent by the hook,
+    never counted or failing. `escalate` stays only for the one-per-file dedupe in analyze_units."""
+    f = _low(rule, line, source, guard, sink, reason, module)
+    f["severity"] = "info"
+    return f
+
+
 def _label(unit: Unit) -> str:
     return unit.name or (unit.context.split() or ["?"])[0]
 
@@ -509,6 +517,23 @@ FORM_PAGE_CTX_RE = re.compile(r"(?:^|[\/\s])(?:Render|Show|Display)\w*(?:Page|Fo
 LOCKOUT_OFF_RE = re.compile(r"\bPasswordSignInAsync\s*\([^;]*?(?:lockoutOnFailure\s*:\s*false|,\s*false\s*\)\s*;?)")
 
 
+APP_ROOT_FACT = {"csharp": "cs_app_root", "nodejs": "js_app_root", "php": "php_app_root"}
+NOT_PLAIN_LOGIN_RE = re.compile(r"\b(?:forgot\w*|reset|otp|verify (?:otp|code)|two factor|2fa|mfa|code|pin)\b")
+
+
+def _nothing_to_guess(unit: Unit, words: str, file_text: str, lang: str, path) -> bool:
+    """A sign-in endpoint of a whole app (its root is in the scan) where nothing anywhere checks the presented password
+    against a stored one: the login accepts any password, so throttling guesses protects nothing (that stub is its own
+    bug). Reset / OTP endpoints keep reporting. Completed walk of a git project only; hook / --diff: False."""
+    if path is None or lang not in APP_ROOT_FACT or NOT_PLAIN_LOGIN_RE.search(words) or \
+            CRED_CHECK_RE.search(unit.text):
+        return False
+    from .authscope import walk_covers
+    from .projectfacts import proves_absent, proves_fact
+    return walk_covers(path) and proves_fact(path, APP_ROOT_FACT[lang]) and \
+        proves_absent(path, ("cred_verify",), file_text)
+
+
 def auth_no_rate_limit(unit: Unit, file_text: str, lang: str, module: str, declared: set | None,
                        path=None) -> list[dict]:
     if not unit.endpoint:
@@ -517,7 +542,7 @@ def auth_no_rate_limit(unit: Unit, file_text: str, lang: str, module: str, decla
     if lang == "csharp":
         for i, ln in enumerate(lines):
             if LOCKOUT_OFF_RE.search(ln):
-                return [_low("AUTH_NO_RATE_LIMIT", unit.line + i, ln.strip(), "lockoutOnFailure: false",
+                return [_info("AUTH_NO_RATE_LIMIT", unit.line + i, ln.strip(), "lockoutOnFailure: false",
                              "login", "Pass lockoutOnFailure: true so repeated wrong passwords lock the account.",
                              module)]
     words = " ".join(tokens(unit.name + " " + unit.context))
@@ -536,8 +561,10 @@ def auth_no_rate_limit(unit: Unit, file_text: str, lang: str, module: str, decla
     from .globallimit import has_global_limiter
     if has_global_limiter(path):
         return []  # a limiter is mounted for the whole app (middleware, route group, reverse proxy)
+    if _nothing_to_guess(unit, words, file_text, lang, path):
+        return []
     i = _first_code_line(unit)
-    return [_low("AUTH_NO_RATE_LIMIT", unit.line + i, f"login endpoint '{_label(unit)}'",
+    return [_info("AUTH_NO_RATE_LIMIT", unit.line + i, f"login endpoint '{_label(unit)}'",
                  "no rate limit, throttle or lockout visible", "login / password reset",
                  "Rate-limit this endpoint per IP and account (or lock the account after failed attempts).",
                  module)]
@@ -593,7 +620,7 @@ HEURISTIC_RULES = {"AUTH_NO_RATE_LIMIT"}
 def yield_to(findings: list[dict]) -> list[dict]:
     """Drop a web finding when a rule it yields to already reports the same place at the same or a higher
     severity; strip the `_yield` marker."""
-    rank = {"low": 0, "medium": 1, "high": 2, "critical": 3}
+    rank = {"info": -1, "low": 0, "medium": 1, "high": 2, "critical": 3}
     by_rule: dict[str, list[tuple[int, int]]] = {}
     for f in findings:
         by_rule.setdefault(f["rule"], []).append((f["line"], rank.get(f.get("severity"), 0)))

@@ -27,6 +27,8 @@ def analyze(path: Path, source: bytes, focuses: list[str], options: dict) -> tup
         if "security" in focuses:
             from .security import analyze_blade
             findings += analyze_blade(source.decode("utf-8", errors="ignore"))
+            from ...sec_r3 import template_raw_output
+            findings += template_raw_output("blade", source.decode("utf-8", errors="ignore"), findings, path)
             from .hardening import analyze_blade as blade_hardening
             findings += blade_hardening(source.decode("utf-8", errors="ignore"))
         if "seo" in focuses:
@@ -76,6 +78,11 @@ def analyze(path: Path, source: bytes, focuses: list[str], options: dict) -> tup
     findings += foreign
     from ... import agentic
     findings += agentic.analyze(root, source, NAME, path, focuses, agentic.is_test_path(path, is_test_file), options)
+    if "security" in focuses:  # r3 security rules / clean-trap refinements (vetgate/sec_r3.py)
+        from ... import sec_r3
+        _text = source.decode("utf-8", errors="ignore")
+        findings = sec_r3.refine(NAME, path, _text, findings)
+        findings += sec_r3.analyze(NAME, path, _text, findings)
     for f in findings:
         f.setdefault("language", NAME)
     return findings, root.has_error

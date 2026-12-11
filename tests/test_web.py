@@ -109,12 +109,12 @@ class WebHeuristicTests(unittest.TestCase):
                 "  public function __invoke($request) { return view('reset', ['password' => '']); }\n}\n")
         self.assertEqual(b2b("php", "Account/RenderResetPasswordPageAction.php", code), [])
 
-    def test_login_with_lockout_off_is_flagged_low(self):
+    def test_login_with_lockout_off_is_flagged_info(self):
         code = ("public class LoginController : ControllerBase {\n"
                 "  [HttpPost(\"login\")]\n  public async Task<IActionResult> Login(LoginDto d) {\n"
                 "    var r = await _s.PasswordSignInAsync(d.Email, d.Password, false, lockoutOnFailure: false);\n"
                 "    return Ok();\n  }\n}\n")
-        self.assertEqual(b2b("csharp", "LoginController.cs", code), [("AUTH_NO_RATE_LIMIT", 4, "low")])
+        self.assertEqual(b2b("csharp", "LoginController.cs", code), [("AUTH_NO_RATE_LIMIT", 4, "info")])
 
     def test_rate_limit_in_file_silences_login(self):
         code = ("const rateLimit = require('express-rate-limit');\nconst lim = rateLimit({ max: 5 });\n"

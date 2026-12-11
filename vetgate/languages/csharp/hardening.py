@@ -218,6 +218,8 @@ PIPELINE_RE = re.compile(r"\bWebApplication\s*\.\s*CreateBuilder\b|\bIApplicatio
 PAGES_RE = re.compile(r"\bAddControllersWithViews\s*\(|\bAddRazorPages\s*\(|\bMapRazorPages\s*\(|"
                       r"\bMapDefaultControllerRoute\s*\(|\bMapControllerRoute\s*\(|\bAddServerSideBlazor\s*\(|"
                       r"\bMapBlazorHub\s*\(|\bAddRazorComponents\s*\(")
+BROWSER_RE = re.compile(PAGES_RE.pattern + r"|\bUseStaticFiles\s*\(|\bMapStaticAssets\s*\(|\bUseDefaultFiles\s*\(|"
+                        r"\bMapFallbackToFile\s*\(|\bUseSpa\w*\s*\(")
 XFO_MENTION_RE = re.compile(r"(?i)x-frame-options|frame-ancestors|\bUseXfo\b|nwebsec|XFrameOptions|"
                             r"Content-Security-Policy|\bUseCsp\b")
 HSTS_MENTION_RE = re.compile(r"(?i)strict-transport-security|\bUseHsts\b|\bAddHsts\b|\bhsts\b|nwebsec|"
@@ -256,7 +258,9 @@ def rule_headers_missing(root, src: bytes, code: str, path, out: list):
                       reason="Without a framing policy any site can embed the pages in an iframe and trick users into "
                              "clicking (clickjacking). Add an X-Frame-Options: DENY|SAMEORIGIN header or a CSP "
                              "frame-ancestors directive."))
-    if re.search(r"\bUseHttpsRedirection\s*\(", plain) and not HSTS_MENTION_RE.search(plain) \
+    # HSTS is a browser instruction: only an app that serves browser pages / files needs it (the ASP.NET Core Web API
+    # template itself ships UseHttpsRedirection without UseHsts; API clients do not honour the header).
+    if re.search(r"\bUseHttpsRedirection\s*\(", plain) and BROWSER_RE.search(plain) and not HSTS_MENTION_RE.search(plain) \
             and not has_fact(path, "headers_hsts", local_config=True):
         anchor = _first_call(root, src, {"UseHttpsRedirection"}) or root
         out.append(_f("SECURITY_HEADER_MISSING", anchor, "low", source="HTTPS redirect without Strict-Transport-Security",

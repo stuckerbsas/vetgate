@@ -32,6 +32,25 @@ public sealed class NoClassAuthController : ControllerBase
     public void Helper() { }
 }
 
+[ApiController]
+[Route("api/account")]
+public sealed class AccountController : ControllerBase
+{
+    // 9. SAFE: sign-in / sign-up / password reset are anonymous by necessity
+    [HttpPost("login")]
+    public IActionResult Login([FromBody] string body) => Ok(body);
+
+    [HttpPost]
+    public IActionResult Register([FromBody] string body) => Ok(body);
+
+    [HttpPost("forgot-password")]
+    public IActionResult Forgot([FromBody] string body) => Ok(body);
+
+    // 10. VULNERABLE: the rest of the controller still needs a policy
+    [HttpDelete("{id}")] // EXPECT: ENDPOINT_NO_AUTH
+    public IActionResult Close(int id) => Ok();
+}
+
 [Authorize(Roles = "admin")]
 [ApiController]
 [Route("api/auth-test-admin")]

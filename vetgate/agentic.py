@@ -255,6 +255,36 @@ def _client_only(path, src: bytes, lang: str) -> bool:
 AUTH_PATH_RE = re.compile(r"(?i)(?:^|[/\\._-])(?:auth\w*|middlewares?|guards?|policies|permissions?)(?:[/\\._-]|$)")
 
 
+HEADER_READ_RE = re.compile(r"(?i)\bheaders?\b|\.\s*(?:header|get|hasHeader|ContainsKey|TryGetValue)\s*\(|HTTP_X_")
+BACKDOOR_NAME_RE = re.compile(r"(?i)bypass|backdoor|skip[-_]?auth|impersonat|^(?:http_)?x[-_](?:[\w]+[-_])*"
+                              r"(?:skip|debug|override|master|god|dev|test|internal|sudo|admin)(?:[-_][\w-]*)?$")
+# the header is compared with a configured secret: an internal-token check, not a switch
+SECRET_CMP_RE = re.compile(r"(?i)process\.env|\bconfig|configuration|\benv\s*\(|getenv|secret|expected|\btoken\b|"
+                           r"\bkey\b|options\.|settings")
+GRANT_RE = re.compile(r"\bnext\s*\(|\$next\s*\(|AuthenticateResult\s*\.\s*Success\b|\breturn\s+true\b|"
+                      r"\.\s*user\s*=[^=]|\bAuth::(?:login|loginUsingId|setUser|onceUsingId)\b|\.\s*Succeed\s*\(|"
+                      r"\bUser\s*=[^=]|Principal\s*=[^=]")
+DENY_RE = re.compile(r"\b40[13]\b|\bFail\s*\(|\bForbid\w*\s*\(|Unauthorized|\babort\s*\(|\bthrow\b")
+
+
+def _backdoor_header(ctext: str, body: str) -> str | None:
+    """`if (req.headers['x-dev-bypass'] === '1') { req.user = admin; return next(); }`,
+    `if (Request.Headers.ContainsKey("X-Skip-Auth")) return AuthenticateResult.Success(...)`: a client-chosen header
+    name that reads like a switch, tested for presence or a fixed value, and a branch that grants access."""
+    if not HEADER_READ_RE.search(ctext):
+        return None
+    names = re.findall(r"['\"]([^'\"]{3,60})['\"]", ctext)
+    hit = next((n for n in names if BACKDOOR_NAME_RE.search(n)), None)
+    if hit is None:
+        return None
+    rest = re.sub(r"'[^']*'|\"[^\"]*\"", "''", ctext)
+    if SECRET_CMP_RE.search(rest):
+        return None
+    if not GRANT_RE.search(body) or DENY_RE.search(body):
+        return None
+    return hit
+
+
 def _auth_bypass(root, src, masked, lang, path, module):
     out = []
     for fn in _walk(root, FUNCTION_TYPES[lang]):
@@ -279,6 +309,17 @@ def _auth_bypass(root, src, masked, lang, path, module):
         if cond is None or cons is None:
             continue
         ctext = " ".join(_text(src, cond).split())
+        backdoor = _backdoor_header(ctext, masked[cons.start_byte:cons.end_byte].decode("utf-8", errors="ignore"))
+        fn = enclosing_fn(node, lang) if backdoor else None
+        fname = fn_name(fn, src) if fn is not None else ""
+        if backdoor and (mentions_auth(fname) or AUTH_EVIDENCE_RE.search(_text(src, fn) if fn is not None else "")):
+            out.append(make_finding(
+                "AUTH_BYPASS_PATTERN", _line(node), severity="high", source=short(f"if ({ctext})", 90),
+                guard=f"request header '{backdoor}' alone lets the caller in: any client can send it",
+                sink=f"auth check in {fname or 'this handler'}",
+                reason="A header switch in the auth path is a backdoor: headers are client-controlled. Remove it; give "
+                       "tools / ops a real credential, and tests a test-only auth handler.") | {"module": module})
+            continue
         dev, flag = DEV_COND_RE.search(ctext), SKIP_FLAG_RE.search(ctext)
         if not (dev or flag):
             continue

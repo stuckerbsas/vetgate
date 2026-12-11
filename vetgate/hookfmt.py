@@ -25,7 +25,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 
-SEVERITY_RANK = {"low": 1, "medium": 2, "high": 3}
+SEVERITY_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3}
 
 MAX_BLOCKING_GROUPS = 5
 MAX_BLOCKING_LINES = 15
@@ -149,6 +149,11 @@ RULE_FIX = {
     "SQL_INJ": "pass request values as bound parameters; never build SQL text from them",
     "THREAD_SLEEP_IN_ASYNC": "use await Task.Delay(delay, ct) instead of Thread.Sleep",
     "WEAK_CRYPTO": "use SHA-256+ / HMAC-SHA256 / AES-GCM; PBKDF2 / Argon2 / bcrypt for passwords",
+    # r3 (vetgate/sec_r3.py)
+    "AUTH_PLAINTEXT_PASSWORD": "store a password hash and check it with the hasher's verify function",
+    "AUTH_MASTER_PASSWORD": "remove the hard-coded password; use audited impersonation for support access",
+    "AUTH_STUB_ALWAYS_TRUE": "implement the verification, or fail closed until it exists",
+    "DEV_MODE_IN_PRODUCTION": "enable debug / developer pages only behind a development-environment check",
 }
 
 _IMPERATIVE = frozenset("""
@@ -365,7 +370,10 @@ def render(name: str, rel_path: str, blocking: list[dict], new_low: list[dict], 
     nothing worth saying: no blocking, no warnings, no new lows and not `announce_pass` (the caller sets it when the
     file was just fixed or still has already-shown lows, so a bare PASS line confirms the gate state).
     """
-    warnings = list(warnings or [])
+    # informational findings are never shown to the agent (the hook already drops them; kept here as a guard)
+    blocking = [f for f in blocking if f.get("severity") != "info"]
+    new_low = [f for f in new_low if f.get("severity") != "info"]
+    warnings = [f for f in (warnings or []) if f.get("severity") != "info"]
     if not blocking and not new_low and not warnings and not announce_pass:
         return "", []
     sev_counts = Counter(f["severity"] for f in blocking)

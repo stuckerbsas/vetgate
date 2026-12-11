@@ -99,6 +99,59 @@ FACTS: dict[str, tuple[set[str], re.Pattern]] = {
     "js_auth_used": ({".js", ".mjs", ".cjs", ".ts", ".tsx"}, re.compile(
         r"(?i)auth|passport|session|jwt|guard|protect|requireUser|ensureLogged|isLogged|verifyToken|clerk|"
         r"getServerSession|currentUser|apiKey|requireAdmin|permission")),
+    # Any sign that the app authenticates callers (ENDPOINT_NO_AUTH, read with proves_absent: an app with none of these
+    # has no auth scheme an endpoint could be outside of). Wider than cs_auth_used / js_auth_used on purpose: a user /
+    # claims / Authorization-header read, an auth handler or a credential check is enough to keep the rule reporting.
+    "cs_auth_any": ({".cs"}, re.compile(
+        r"\[\s*Authorize\b|\bAddAuthentication\s*\(|\bAddJwtBearer\b|\bAddIdentity\w*\s*<|\bAddMicrosoftIdentity\w*\s*\(|"
+        r"\bAddCookie\s*\(|\bRequireAuthorization\s*\(|\bUseAuthentication\s*\(|\bAddAuthorization\w*\s*\(|"
+        r"\bUser\s*\.\s*(?:Identity|Claims|FindFirst\w*|IsInRole)\b|\bClaimsPrincipal\b|\bAuthenticationHandler\s*<|"
+        r"\bIAuthorization(?:Handler|Filter|Requirement)\b|\bIAsyncAuthorizationFilter\b|\bSignInManager\b|"
+        r"\bPasswordSignInAsync\b|\bCheckPasswordAsync\b|\bVerifyHashedPassword\b|\bBCrypt\b|"
+        r"(?i:[\"'](?:Authorization|X-Api-Key|Api-Key)[\"'])")),
+    "js_inbound_auth": ({".js", ".mjs", ".cjs", ".ts", ".tsx", ".json"}, re.compile(
+        r"\b(?:req|request|ctx)\s*\.\s*(?:user|session|auth|isAuthenticated|state\s*\.\s*user)\b|"
+        r"(?i:headers\s*(?:\.\s*authorization\b|\[\s*['\"`](?:authorization|x-api-key|api-key)['\"`])|"
+        r"\.\s*(?:header|get)\s*\(\s*['\"`](?:authorization|x-api-key|api-key)['\"`])|"
+        r"\bpassport\b|jsonwebtoken|\bjwt\s*\.\s*(?:verify|sign)\b|express-session|cookie-session|express-jwt|"
+        r"\bexpressjwt\b|express-oauth2-jwt-bearer|\bgetServerSession\b|next-auth|@auth/|@clerk/|\bclerkMiddleware\b|"
+        r"@UseGuards|\bAuthGuard\b|\blucia\b|firebase-admin|\bsupabase\s*\.\s*auth\b|"
+        r"\b(?:requireAuth|ensureAuth\w*|isAuthenticated|authenticate|verifyToken|verifyJwt|authMiddleware|requireUser|"
+        r"requireLogin|requireAdmin|requireRole|isLoggedIn|checkJwt)\b|"
+        r"\bbcrypt\w*\s*\.\s*compare\w*|\bargon2\s*\.\s*verify\b")),
+    "php_auth_used": ({".php"}, re.compile(
+        r"(?i:->\s*middleware\s*\(|\bRoute::middleware\s*\(|['\"]middleware['\"]\s*=>|\bAuth::|\bauth\s*\(\s*['\")]|"
+        r"\$request\s*->\s*user\s*\(|\$_SESSION\b|\bsession_start\s*\(|\bIsGranted\b|\bdenyAccessUnlessGranted\b|"
+        r"\bis_user_logged_in\b|\bcurrent_user_can\b|\bGate::|\$this\s*->\s*authorize\s*\(|HTTP_AUTHORIZATION|"
+        r"PHP_AUTH_|['\"](?:Authorization|X-Api-Key|Api-Key)['\"]|\bpassword_verify\s*\(|\bHash::check\s*\(|"
+        r"\bwp_verify_nonce\b|\bcheck_ajax_referer\b|\bgetUser\s*\(|\bJWT::decode\b)")),
+    # AUTH_NO_RATE_LIMIT: anything that checks a presented secret against a stored one (hash / password API, sign-in
+    # helper, or a plain comparison of a password / hash / token / code). Absent in a whole app (root visible): its
+    # "login" accepts any password, so there is nothing to brute-force (that stub is a different bug).
+    "cred_verify": ({".cs", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".php"}, re.compile(
+        r"(?i:\b(?:bcrypt\w*|argon2\w*|scrypt\w*|BCrypt\.Net\.BCrypt|BCrypt)\s*\.\s*(?:compare|verify|check)\w*|"
+        r"\bpassword_verify\s*\(|\bHash::check\s*\(|\bAuth::(?:attempt|once|validate)\b|->\s*attempt\s*\(|"
+        r"\b(?:CheckPassword|PasswordSignIn|CheckPasswordSignIn|ValidateCredentials)\w*\s*\(|\bVerifyHashedPassword\b|"
+        r"\btimingSafeEqual\b|\bFixedTimeEquals\b|\bhash_equals\s*\(|\bpbkdf2\w*|\bpassport\s*\.\s*authenticate\b|"
+        r"\bsignInWith\w*Password\b|\b(?:verify|check|compare|validate|match)(?:es)?_?Password\w*\s*\(|"
+        r"(?:password|passwd|pwd|hash|secret|token|otp|pin|code)\w*['\"\])]?\s*(?:!==?|===?|<>)|"
+        r"(?:!==?|===?|<>)\s*[\w.$>\[\]'\"-]*(?:password|passwd|pwd|hash|secret|token|otp|pin|code)\b|"
+        r"(?:password|passwd|pwd|hash|secret|token|otp|pin|code)\w*\s*\.\s*Equals\s*\(|"
+        r"(?:password|passwd|pwd)\w*\s*=\s*(?:\$\d|\?|:\w|@\w)|"  # SQL: WHERE email = $1 AND password = $2
+        r"\bwhere\w*\s*\(\s*['\"`][\w.]*(?:password|passwd|pwd)|"  # ORM: where('password', ...)
+        r"\bldap\w*\s*[.:>-]*\s*bind\b|\bldap_bind\b|\bLdapConnection\b)")),
+    # A PHP app's entry points (route registration or front controller): the app is in the scan, not a slice of it.
+    "php_app_root": ({".php"}, re.compile(
+        r"\bRoute::(?:get|post|put|patch|delete|any|match|resource|apiResource|group|middleware|prefix|controller)\s*\(|"
+        r"\bAppFactory::create\b|\$app\s*->\s*(?:get|post|run)\s*\(|\bnew\s+\\?(?:Illuminate\\Foundation\\)?Application\s*\(|"
+        r"\bApplication::configure\s*\(|\bKernel\s*\(\s*\$_SERVER")),
+    # r4 CSRF_MISSING (C#): an ambient browser credential exists (cookie / Identity / session / Windows / OIDC sign-in)
+    "cs_cookie_auth": ({".cs", ".json", ".config"}, re.compile(
+        r"\bAddCookie\s*\(|\bAdd(?:Default)?Identity\w*\s*[<(]|\bAddIdentityCookies\b|\bAddSession\s*\(|\bUseSession\s*\(|"
+        r"\bSignInAsync\s*\(|\bCookieAuthenticationDefaults\b|\bAddMicrosoftIdentityWebApp\s*\(|\bAddOpenIdConnect\s*\(|"
+        r"\bAddNegotiate\s*\(|\bNegotiateDefaults\b|\bwindowsAuthentication\b|\bFormsAuthentication\b|\bHttpContext\.Session\b|"
+        r"\bIISDefaults\b|\bIISServerDefaults\b|\bAddCertificate\s*\(|\bCertificateAuthenticationDefaults\b|"
+        r"\bBasicAuthentication\w*|AuthenticationHandler\s*<|anonymousAuthentication\b|\bAddAuthentication\s*\(\s*\)\s*\.\s*Add(?!JwtBearer)\w+")),
 }
 # Lower-case substrings every match of the fact's regex must contain (a superset test: never hides a real match).
 PREFILTER: dict[str, tuple[str, ...]] = {
@@ -125,6 +178,25 @@ PREFILTER: dict[str, tuple[str, ...]] = {
     "js_auth_used": ("auth", "passport", "session", "jwt", "guard", "protect", "requireuser", "ensurelogged",
                      "islogged", "verifytoken", "clerk", "getserversession", "currentuser", "apikey", "requireadmin",
                      "permission"),
+    "cs_auth_any": ("authorize", "addauthentication", "addjwtbearer", "addidentity", "addmicrosoftidentity", "addcookie",
+                    "requireauthorization", "useauthentication", "addauthorization", "user", "claimsprincipal",
+                    "authenticationhandler", "iauthorization", "iasyncauthorizationfilter", "signinmanager",
+                    "passwordsigninasync", "checkpasswordasync", "verifyhashedpassword", "bcrypt", "authorization",
+                    "api-key"),
+    "js_inbound_auth": ("req", "ctx", "header", ".get", "passport", "jsonwebtoken", "jwt", "session", "next-auth", "@auth/",
+                        "clerk", "guard", "lucia", "firebase-admin", "auth", "verifytoken", "isloggedin", "bcrypt",
+                        "argon2"),
+    "php_auth_used": ("middleware", "auth", "$request", "$_session", "session_start", "isgranted", "denyaccessunlessgranted",
+                      "is_user_logged_in", "current_user_can", "gate::", "authorize", "php_auth_", "api-key",
+                      "password_verify", "hash::check", "wp_verify_nonce", "check_ajax_referer", "getuser", "jwt::decode"),
+    "cred_verify": ("bcrypt", "argon2", "scrypt", "password_verify", "hash::check", "auth::", "attempt", "checkpassword",
+                    "passwordsignin", "validatecredentials", "verifyhashedpassword", "timingsafeequal", "fixedtimeequals",
+                    "hash_equals", "pbkdf2", "passport", "signinwith", "password", "passwd", "pwd", "hash", "secret",
+                    "token", "otp", "pin", "code", "ldap"),
+    "php_app_root": ("route::", "appfactory", "$app", "application", "kernel"),
+    "cs_cookie_auth": ("cookie", "identity", "session", "signinasync", "openidconnect", "negotiate",
+                       "windowsauthentication", "formsauthentication", "iisdefaults", "iisserverdefaults", "certificate",
+                       "basicauthentication", "authenticationhandler", "anonymousauthentication", "addauthentication"),
 }
 _cache: dict[str, dict[str, bool] | None] = {}
 _walk_allowed = True

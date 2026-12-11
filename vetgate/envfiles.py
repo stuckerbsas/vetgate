@@ -21,7 +21,7 @@ KEY_FILE_RE = re.compile(r"(?i)^[\w.-]+\.(?:pem|key)$")
 PRIVATE_KEY_RE = re.compile(rb"-----BEGIN (?!FAKE)[A-Z ]*PRIVATE KEY-----")
 TEST_DIR_RE = re.compile(r"(?i)^(?:tests?|specs?|__tests__|testdata|test-data|e2e)$|\.(?:unit|integration|smoke)?tests?$")
 SYMLINK_STUB_RE = re.compile(r"(?:\.{1,2}/)+[\w./-]*\.env[\w.-]*")
-RANK = {"low": 1, "medium": 2, "high": 3}
+RANK = {"info": 0, "low": 1, "medium": 2, "high": 3}
 MAX_BYTES = 1_000_000
 
 
@@ -97,6 +97,39 @@ def check_file(path: Path) -> dict | None:
     return f
 
 
+NODE_ENV_LOCAL_RE = re.compile(r'"(?:next|vite|react-scripts|@vue/cli-service|nuxt|nuxt3|@remix-run/\w+|astro|'
+                               r'@sveltejs/kit|dotenv-flow|@next/env|gatsby|@angular/cli|expo|@vitejs/\w+|'
+                               r'@nestjs/config|wrangler|vercel|parcel)"\s*:')
+SYMFONY_DOTENV_RE = re.compile(r'"symfony/(?:dotenv|framework-bundle|runtime|flex)"')
+
+
+def _reads_env_local(d: Path) -> bool:
+    """Whether the project in `d` uses a toolchain that reads `.env.local` / `.env.*.local` (Node tooling: Next, Vite,
+    CRA, dotenv-flow...; Symfony Dotenv). A Laravel / plain PHP app (it reads `.env` and `.env.<APP_ENV>`) or a .NET
+    app with no package.json never creates those files, so ignoring `.env` is not a gap there. Unknown: True."""
+    if (d / "package.json").exists():  # r3: only toolchains that load .env.local (plain dotenv reads .env alone)
+        try:
+            pkg = (d / "package.json").read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            return True
+        return bool(NODE_ENV_LOCAL_RE.search(pkg)) or '"workspaces"' in pkg
+    try:
+        names = {e.name for e in os.scandir(d)}
+    except OSError:
+        return True
+    php = "composer.json" in names or "artisan" in names
+    dotnet = any(n.endswith((".csproj", ".sln", ".fsproj", ".vbproj")) for n in names)
+    if not (php or dotnet):
+        return True
+    if "composer.json" in names:
+        try:
+            if SYMFONY_DOTENV_RE.search((d / "composer.json").read_text(encoding="utf-8", errors="ignore")):
+                return True
+        except OSError:
+            return True
+    return False
+
+
 def check_gitignore(gitignore: Path) -> dict | None:
     """ENV_GITIGNORE_GAP: this .gitignore ignores `.env` but `.env.local` in the same directory is not ignored."""
     d = Path(os.path.abspath(gitignore.parent))  # match_rule returns absolute dirs: a relative scan path must compare equal
@@ -105,6 +138,8 @@ def check_gitignore(gitignore: Path) -> dict | None:
     if not ignored or rule is None or where != d:
         return None
     if is_ignored_by_files(d / ".env.local"):
+        return None
+    if not _reads_env_local(d):
         return None
     f = make_finding("ENV_GITIGNORE_GAP", rule.line, severity="low",
                      source=f".gitignore pattern '{rule.pattern}' ignores .env only",

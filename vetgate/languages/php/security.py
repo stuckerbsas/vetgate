@@ -445,6 +445,15 @@ def _cert(ctx, n, name, args, out):
                 out.append(_cert_f(n, f"{opt} = {val}"))
 
 
+def _cert_laravel(ctx, n, recv, name, args, out):
+    """Laravel HTTP client: `Http::withoutVerifying()` and `withOptions(['verify' => false])` (the latter is caught
+    by the array-pair check) turn certificate validation off for every request of the chain."""
+    if name == "withoutVerifying" and not args and (recv.rsplit("\\", 1)[-1] in {"Http", "Http::"} or
+                                                     n.type == "member_call_expression"):
+        if not _conditional_opt_out(ctx, n):
+            out.append(_cert_f(n, "Http::withoutVerifying()"))
+
+
 def _conditional_opt_out(ctx, n) -> bool:
     """Inside `if ($options['verify'] === false)` / a debug or env check: a caller-chosen switch, not a hardcode."""
     p = n.parent
@@ -680,6 +689,7 @@ def analyze(root, src: bytes, path=None, flow_only: bool = False, facts: dict | 
             _deser(ctx, n, name, args, out)
             if not flow_only:
                 _cert(ctx, n, name, args, out)
+                _cert_laravel(ctx, n, recv, name, args, out)
                 _weak(ctx, n, name, args, out)
                 _random(ctx, n, name, out)
                 _trace(ctx, n, name, out)
@@ -745,7 +755,7 @@ def analyze(root, src: bytes, path=None, flow_only: bool = False, facts: dict | 
             if len(kids) >= 2:
                 _secret(ctx, n, ctx.text(kids[0]), kids[-1], out)
     from .extra import analyze_security
-    out += analyze_security(root, src, ctx.t)
+    out += analyze_security(root, src, ctx.t, path)
     if flow_only:
         return out
     from .valueflow import analyze_values

@@ -136,6 +136,8 @@ def analyze(path: Path, payload: dict):
         findings = scan(path, cfg)
     except OSError:
         return "", _noop  # unreadable file (antivirus, lock, permissions): nothing to judge, never break the edit
+    # informational findings (severity "info") never reach the agent: not shown, never blocking, not remembered
+    findings = [f for f in findings if f.get("severity") != "info"]
     # cross-file findings sit at a line of ANOTHER file (the callee of what this edit calls): shown apart, never mixed
     # with this file's own lines (fingerprints, changed-line filter, streaks all refer to this file)
     cross = [f for f in findings if f.get("xfile")]

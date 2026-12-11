@@ -128,7 +128,9 @@ EXTRA_BUILDERS = {"wp_unslash", "stripslashes_deep", "urldecode_deep", "htmlspec
                   "strtr", "iconv", "mb_convert_encoding", "mb_convert_case", "ucwords", "addslashes",
                   "mb_strimwidth", "strstr", "stristr", "strrchr", "mb_strstr", "substr_replace",
                   "rawurldecode", "utf8_decode", "utf8_encode", "quoted_printable_decode", "gzdecode", "yaml_parse",
-                  "preg_replace_callback", "array_values"}
+                  "preg_replace_callback", "array_values",
+                  # Laravel path helpers: storage_path('app/'.$name) keeps the caller's part of the path
+                  "storage_path", "base_path", "public_path", "resource_path", "app_path", "database_path"}
 NO_FALLBACK_METHODS = {"get", "set", "all", "first", "find", "__construct", "create", "make", "handle", "run", "execute",
                        "query", "load", "save", "add", "remove", "has", "put", "count", "map", "filter", "send",
                        "request", "render", "call", "value", "values", "keys", "read", "write", "close", "open"}

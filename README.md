@@ -88,7 +88,7 @@ git diff --name-only | vetgate --files-from -
 | `--focus security,debug,quality,practices,performance,all` | which checks to run (default `security`) |
 | `--focus deps` / `vetgate deps` | vulnerable dependencies via OSV.dev; never part of `all` or the hooks |
 | `--offline` | deps: answer from the local OSV cache only |
-| `--min-severity low/medium/high` | default `medium` for security only, `low` otherwise |
+| `--min-severity info/low/medium/high` | default `medium` for security only, `low` otherwise; `info` findings (informational) show with low ones, are counted apart and never fail a run or reach the hook |
 | `--format json/text/compact/sarif` | SARIF works with GitHub code scanning |
 | `--disable RULE,...` | skip rules |
 | `--include-tests` | also scan test projects (skipped by default) |

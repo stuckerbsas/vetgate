@@ -37,6 +37,18 @@ def _mount_unknown(path, code: str) -> bool:
     return proves_fact(path, "js_global_auth") or proves_absent(path, ("js_app_root", "js_auth_used"), code)
 
 
+def _route_out_of_scope(path, code: str, route: str) -> bool:
+    """Login / sign-up / reset routes are anonymous by necessity; in an app where nothing authenticates (completed
+    walk, no session / token / Authorization-header read, no auth middleware or package) a non-admin route is not
+    "outside" any auth scheme."""
+    from ...authscope import app_without_auth, is_admin_scope, is_anonymous_endpoint
+    if is_anonymous_endpoint(route):
+        return True
+    from pathlib import Path
+    return path is not None and not is_admin_scope(route, Path(str(path)).stem) and \
+        app_without_auth(path, "js_inbound_auth", code)
+
+
 def analyze_security(root, src: bytes, taint: TaintAnalyzer, path=None) -> list[dict]:
     code = src.decode("utf-8", errors="ignore")
     out = []
@@ -96,7 +108,7 @@ def analyze_security(root, src: bytes, taint: TaintAnalyzer, path=None) -> list[
         # ENDPOINT_NO_AUTH (low)
         if n.type == "call_expression" and name in MUTATING and ROUTER_RE.match(recv) and len(args) == 2 and \
                 args[0].type in STRING_NODES and args[1].type in FUNCTION_LIKE and not file_has_auth and \
-                not _mount_unknown(path, code):
+                not _mount_unknown(path, code) and not _route_out_of_scope(path, code, literal_text(args[0], src)):
             out.append(_f("ENDPOINT_NO_AUTH", n, "low", "nodejs-security",
                           source=f"{recv}.{name}({literal_text(args[0], src)!r}) with no middleware",
                           guard="no authentication middleware in the route or the file",

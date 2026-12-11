@@ -291,6 +291,11 @@ def test_cs_headers_missing_and_present(tmp_path):
     api = ("var builder = WebApplication.CreateBuilder(args); builder.Services.AddControllers();\n"
            "var app = builder.Build(); app.UseRouting(); app.MapControllers(); app.Run();\n")
     assert run(csharp, tmp_path, "P4.cs", api, {"SECURITY_HEADER_MISSING"}) == []
+    # HSTS is a browser instruction: an API-only app (the Web API template) redirecting to HTTPS is not reported
+    api_https = api.replace("app.UseRouting();", "app.UseHttpsRedirection(); app.UseRouting();")
+    assert run(csharp, tmp_path, "P5.cs", api_https, {"SECURITY_HEADER_MISSING"}) == []
+    static = api_https.replace("app.UseRouting();", "app.UseStaticFiles(); app.UseRouting();")
+    assert len(run(csharp, tmp_path, "P6.cs", static, {"SECURITY_HEADER_MISSING"})) == 1
 
 
 def test_cs_headers_quiet_when_project_sets_them_elsewhere(tmp_path):

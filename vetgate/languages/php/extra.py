@@ -260,26 +260,61 @@ def _no_auth_f(n, what):
                        "it public on purpose with a vetgate-ignore comment.")
 
 
-def _routes(root, src, code, out):
+def _out_of_scope(path, code: str, *scope: str) -> bool:
+    """Login / sign-up / reset routes are anonymous by necessity; in an app where nothing authenticates (completed
+    walk: no auth middleware, Auth::, session, Authorization header, password check) a non-admin route is not
+    "outside" any auth scheme."""
+    from ...authscope import app_without_auth, is_admin_scope, is_anonymous_endpoint
+    if is_anonymous_endpoint(*scope[:1]):
+        return True
+    from pathlib import Path
+    if path is None or not _whole_app(Path(str(path))):
+        return False
+    return not is_admin_scope(*scope, Path(str(path)).stem) and app_without_auth(path, "php_auth_used", code)
+
+
+def _whole_app(p) -> bool:
+    """The project root holds the app's manifest (composer.json / artisan): the scan is the app, not a few copied
+    route files whose middleware groups live elsewhere."""
+    from ...globallimit import project_root
+    root = project_root(p)
+    return (root / "composer.json").exists() or (root / "artisan").exists()
+
+
+def _enclosing_class_name(n, src) -> str:
+    cls = enclosing(n, {"class_declaration"})
+    name = cls.child_by_field_name("name") if cls is not None else None
+    return node_text(name, src) if name is not None else ""
+
+
+def _routes(root, src, code, out, path=None):
     no_comments = re.sub(r"/\*.*?\*/|//[^\n]*|#(?!\[)[^\n]*", "", code, flags=re.S)
     if AUTH_HINT_RE.search(no_comments):
         return
+    if path is not None:  # r3/r4: this routes file is loaded inside an auth middleware group elsewhere
+        from pathlib import Path as _P
+        from ...sec_r3 import _php_routes_file_mounted_with_auth
+        if _P(str(path)).parent.name == "routes" and _php_routes_file_mounted_with_auth(_P(str(path))):
+            return
     for n in iter_nodes(root):
         if n.type in {"scoped_call_expression", "member_call_expression"}:
             recv, name = call_name(n, src)
             args = call_args(n)
             if name.lower() in MUTATING and ROUTER_RECV_RE.match(recv.replace(" ", "")) and len(args) >= 2 and \
-                    string_value(args[0], src) is not None:
+                    string_value(args[0], src) is not None and \
+                    not _out_of_scope(path, code, string_value(args[0], src), node_text(args[1], src)):
                 out.append(_no_auth_f(n, f"{recv}{'::' if n.type == 'scoped_call_expression' else '->'}{name}"
                                          f"('{string_value(args[0], src)}')"))
         elif n.type == "attribute":
             txt = node_text(n, src)
             if re.match(r"Route\b", txt) and re.search(r"""(?i)methods\s*:\s*\[?[^\]]*['"](?:POST|PUT|PATCH|DELETE)""",
-                                                       txt):
+                                                       txt) and \
+                    not _out_of_scope(path, code, " ".join(re.findall(r"['\"]([^'\"]*)['\"]", txt)[:1]),
+                                      txt + " " + _enclosing_class_name(n, src)):
                 out.append(_no_auth_f(n, short(f"#[{txt}]", 60)))
     # plain script: top-level POST handler
     m = re.search(r"""\$_SERVER\[\s*['"]REQUEST_METHOD['"]\s*\]\s*===?\s*['"]POST['"]""", no_comments)
-    if m and "function " not in no_comments[:m.start()].split("\n")[-1]:
+    if m and "function " not in no_comments[:m.start()].split("\n")[-1] and not _out_of_scope(path, code, ""):
         line = code[:code.find(m.group(0))].count("\n") if code.find(m.group(0)) >= 0 else 0
         for n in iter_nodes(root):
             if n.type == "binary_expression" and n.start_point[0] == line and enclosing(n, {"function_definition",
@@ -385,7 +420,7 @@ def _preg(t: TaintAnalyzer, idx: _PregIndex, n, name, args, src, out, raw=None):
         out.append(_sec("REDOS", n, sev, **redos.fields(a, state, origin, f"{name}() with {short(literal, 60)}")))
 
 
-def analyze_security(root, src: bytes, taint: TaintAnalyzer) -> list[dict]:
+def analyze_security(root, src: bytes, taint: TaintAnalyzer, path=None) -> list[dict]:
     code = src.decode("utf-8", errors="ignore")
     out: list[dict] = []
     is_mongo = bool(MONGO_LIB_RE.search(code))
@@ -418,7 +453,7 @@ def analyze_security(root, src: bytes, taint: TaintAnalyzer) -> list[dict]:
             if len(kids) == 2 and string_value(kids[0], src) == "allowed_origins" and CRED_TRUE_RE.search(code) and \
                     re.fullmatch(r"\[\s*['\"]\*['\"]\s*,?\s*\]", node_text(kids[1], src)):
                 out.append(_cors_f(n, "'allowed_origins' => ['*'] with 'supports_credentials' => true"))
-    _routes(root, src, code, out)
+    _routes(root, src, code, out, path)
     return out
 
 

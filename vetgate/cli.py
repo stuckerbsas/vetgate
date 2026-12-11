@@ -37,8 +37,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--offline", action="store_true", help="[deps] No network: use only the local OSV cache.")
     p.add_argument("--lang", type=_csv, default=["auto"],
                    help=f"Comma list of language packs or 'auto' (available: {', '.join(languages.LANGUAGE_PACKAGES)}).")
-    p.add_argument("--min-severity", choices=["low", "medium", "high"], default=None,
-                   help="Default: medium for security-only runs, low when debug/quality are selected.")
+    p.add_argument("--min-severity", choices=["info", "low", "medium", "high"], default=None,
+                   help="Default: medium for security-only runs, low when debug/quality are selected. "
+                        "Informational (info) findings are shown whenever low ones are; they never fail the run.")
     p.add_argument("--files-from", metavar="PATH", help="Scan only the paths listed in PATH ('-' = stdin).")
     p.add_argument("--diff", nargs="?", const="HEAD", metavar="REF",
                    help="Scan only files changed vs REF (default HEAD) plus untracked files.")
@@ -324,13 +325,15 @@ def run(args) -> tuple[dict, int]:
         deps_info = run_cli(args, cfg, targets, candidates, explicit is None, results, min_sev)
 
     base_info = apply_baseline(args, results)
-    total = sum(len(r["findings"]) for r in results)
+    info = sum(1 for r in results for f in r["findings"] if f["severity"] == "info")
+    total = sum(len(r["findings"]) for r in results) - info  # informational findings are counted apart
     report = {
         "focus": focuses,
         "languages": sorted({r["language"] for r in results}),
         "min_severity": min_sev,
         "scanned_files": len(results),
         "total_findings": total,
+        "info_findings": info,
         "elapsed_ms": round((time.perf_counter() - t0) * 1000),
         "unsupported_focus": {k: sorted(v) for k, v in skipped.items()},
         "results": [r for r in results if r["findings"]],
@@ -386,8 +389,9 @@ def main(argv=None) -> int:
         print(_unreadable_note(report["unreadable_files"]), file=sys.stderr)
     if args.format == "text":
         print(render_text(report["results"]))
-        print(f"-- {report['scanned_files']} file(s), {report['total_findings']} finding(s), "
-              f"min-severity={report['min_severity']}, {report['elapsed_ms']} ms"
+        print(f"-- {report['scanned_files']} file(s), {report['total_findings']} finding(s)"
+              + (f", {report['info_findings']} info" if report.get("info_findings") else "")
+              + f", min-severity={report['min_severity']}, {report['elapsed_ms']} ms"
               + (f", {report['baseline_hidden']} hidden by baseline" if report.get("baseline_hidden") else ""), file=sys.stderr)
     elif args.format == "compact":
         print(render_compact(report["results"]))

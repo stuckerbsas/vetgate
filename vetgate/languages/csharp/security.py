@@ -215,6 +215,47 @@ def policy_decided_elsewhere(path, code: str | None = None) -> bool:
     return proves_fact(path, "cs_global_authz") or proves_absent(path, ("cs_app_root", "cs_auth_used"), code)
 
 
+def _route_template(node, src: bytes) -> str:
+    """Route / HttpVerb template strings of a method or class ([Route("api/admin")], [HttpPost("login")])."""
+    parts = []
+    for child in node.children:
+        if child.type == "attribute_list":
+            for attr in child.children:
+                if attr.type == "attribute":
+                    parts += re.findall(r'"([^"]*)"', node_text(attr, src))
+    return " ".join(parts)
+
+
+WRITE_VERBS = {"HttpPost", "HttpPut", "HttpDelete", "HttpPatch", "HttpPostAttribute", "HttpPutAttribute",
+               "HttpDeleteAttribute", "HttpPatchAttribute"}
+ROLE_AUTHORIZE_RE = re.compile(r"\[\s*(?:[\w.]*\.)?Authorize(?:Attribute)?\s*\([^)\]]*\b(?:Roles|Policy)\s*=")
+
+
+def _anonymous_override(node, src: bytes, method_attrs: set, out: list):
+    """[AllowAnonymous] on a write action of a controller restricted to a role / policy: the action drops the class's
+    access check entirely (AllowAnonymous wins over every [Authorize]). Sign-in style actions are anonymous on purpose."""
+    if not method_attrs & WRITE_VERBS:
+        return
+    cls = enclosing(node, {"class_declaration"})
+    if cls is None:
+        return
+    cls_attrs = "".join(node_text(c, src) for c in cls.children if c.type == "attribute_list")
+    if not ROLE_AUTHORIZE_RE.search(cls_attrs):
+        return
+    from ...authscope import is_anonymous_endpoint
+    name = node.child_by_field_name("name")
+    if is_anonymous_endpoint(node_text(name, src) if name else "", _route_template(node, src)):
+        return
+    out.append(make_finding(
+        "ENDPOINT_NO_AUTH", line_of(node),
+        source=f"[AllowAnonymous] on write action '{node_text(name, src) if name else '?'}'",
+        guard="class requires a role / policy; [AllowAnonymous] on the action switches every check off",
+        sink="state-changing endpoint of a restricted controller",
+        reason=("[AllowAnonymous] overrides [Authorize(Roles/Policy)] on the class, so anyone can call this write "
+                "action. Remove it, or move the public action to a controller of its own."),
+    ))
+
+
 def rule_endpoint_no_auth(node, src: bytes, out: list, path: str = ""):
     method_attrs = extract_attribute_names(node, src)
     params = node.child_by_field_name("parameters")
@@ -222,14 +263,33 @@ def rule_endpoint_no_auth(node, src: bytes, out: list, path: str = ""):
     is_http_endpoint = bool(method_attrs & HTTP_ATTR_NAMES) and (
         "HttpTrigger" in method_sig or not ("Function" in method_attrs or "FunctionAttribute" in method_attrs)
     )
-    if not is_http_endpoint or _has_auth_attr(node, src) or has_class_auth(node, src):
+    if not is_http_endpoint:
+        return
+    if method_attrs & {"AllowAnonymous", "AllowAnonymousAttribute"}:
+        _anonymous_override(node, src, method_attrs, out)
+        return
+    if _has_auth_attr(node, src) or has_class_auth(node, src):
         return
     if inherits_unknown_base(node, src):
         return  # intra-file scope: a custom base controller may declare the policy elsewhere
     is_function = "Function" in method_attrs or "FunctionAttribute" in method_attrs  # its AuthorizationLevel is local
     if not is_function and path and policy_decided_elsewhere(path, src.decode("utf-8", errors="ignore")):
-        return
+        from ...sec_r3 import cs_admin_write_in_slice
+        if not cs_admin_write_in_slice(node, src, path, method_attrs):
+            return
     name = node.child_by_field_name("name")
+    cls = enclosing(node, {"class_declaration"})
+    cls_name = cls.child_by_field_name("name") if cls is not None else None
+    scope = [node_text(name, src) if name else "", _route_template(node, src),
+             node_text(cls_name, src) if cls_name is not None else "", _route_template(cls, src) if cls is not None else ""]
+    from ...authscope import app_without_auth, is_admin_scope, is_anonymous_endpoint
+    destructive = bool(method_attrs & {"HttpDelete", "HttpPut", "HttpPatch", "HttpDeleteAttribute", "HttpPutAttribute",
+                                       "HttpPatchAttribute"})
+    if is_anonymous_endpoint(*scope[:2]) or (not destructive and is_anonymous_endpoint(*scope[2:])):
+        return  # login / sign-up / reset / health: anonymous by necessity (the controller's name only for reads / posts)
+    if not is_function and path and not is_admin_scope(*scope) and \
+            app_without_auth(path, "cs_auth_any", src.decode("utf-8", errors="ignore")):
+        return  # nothing in the app authenticates: no auth scheme this endpoint could be outside of
     verbs = sorted(method_attrs & HTTP_ATTR_NAMES)
     out.append(make_finding(
         "ENDPOINT_NO_AUTH", line_of(node),
