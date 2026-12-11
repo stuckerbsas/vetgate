@@ -97,7 +97,8 @@ Incidental ±3-line credit lost on js-cwe1321-01 (security) and js-cwe345-02 / j
 
 Real apps (wt-bench-apps copied with an empty .git so the project walk runs): dvcsharp-api, WebGoat.NET,
 NodeGoat, dvws-node, vulnerable-node, juice-shop: identical findings before / after (all of them authenticate,
-so the no-auth exit never applies).
+so the no-auth exit never applies). Kryoss (read-only, git repo, full scan, all focuses): 21089 findings before and
+after, identical set.
 
 Tests: run_fixtures.py all green (4 new fixtures: nodejs anon_routes, nodejs auth_header_backdoor, csharp
 auth_override, php laravel_without_verifying; C# auth and PHP routes fixtures extended); tests/test_projectfacts.py
