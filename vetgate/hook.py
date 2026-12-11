@@ -11,6 +11,9 @@ are shown as one `H/M RULE xN (aH @ ...; bM @ ...)` group when their cause and f
   - escalated lows (GATE_BYPASS, TEST_WEAKENED: `escalate` in vetgate/agentic.py) just added on a changed line:
     one `W` group each with cause / fix under a `WARN` header (non-blocking), shown once;
   - a `loop:` line when a rule stayed blocking for hookfmt.LOOP_MIN consecutive runs on the file.
+  - informational findings (severity "info") are never counted or blocking and normally not shown; the one exception
+    (post-edit hook only, `hints=True`): hookfmt.HINT_RULES on a login / password forgot-reset endpoint, as one
+    `hint (non-blocking):` line, once per file per session (the Bash hook never shows it).
 Test files (the pack's is_test_file, relative to the repo): only real-shaped credentials (HARDCODED_SECRET kept by
 vetgate/testsecret.py) and TEST_WEAKENED / GATE_BYPASS are reported, nothing else, unless .vetgate.toml sets include_tests = true.
 A bare PASS line only when the file was just fixed (it had blocking findings). Silent when the file has no
@@ -64,7 +67,7 @@ def blocking_severity(cfg: dict) -> str:
     return "high" if cfg.get("min_severity") == "high" else "medium"
 
 
-def scan(path: Path, cfg: dict) -> list[dict]:
+def scan(path: Path, cfg: dict, hints: bool = False) -> list[dict]:
     from . import languages
     from .config import apply_severity
     from .core import finalize
@@ -77,7 +80,8 @@ def scan(path: Path, cfg: dict) -> list[dict]:
     # a test file: only real-shaped credentials and the test-suite rules (TEST_WEAKENED / GATE_BYPASS) are reported
     # (vetgate/testsecret.py); every focus still runs so those rules can fire, the rest is dropped below
     source = path.read_bytes()
-    findings, _ = lang.analyze(path, source, active, {"thresholds": cfg.get("thresholds", {}), "scope": "diff"})
+    findings, _ = lang.analyze(path, source, active, {"thresholds": cfg.get("thresholds", {}), "scope": "diff",
+                                                     "hints": hints})
     from .core import apply_path_context
     if tests_only_secrets:
         findings = [f for f in testsecret.secrets_only(path, findings, source=source) if not f.get("xfile")]
@@ -106,7 +110,7 @@ def run() -> int:
     raw = tool_input.get("file_path") or (payload.get("tool_response") or {}).get("filePath")
     if not raw or not isinstance(raw, str):
         return 0
-    text, commit = analyze(Path(raw), payload)
+    text, commit = analyze(Path(raw), payload, hints=True)
     if text:
         # Report first: state and case log are best effort and must never suppress the gate's output.
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}))
@@ -119,9 +123,10 @@ def _noop():
     return None
 
 
-def analyze(path: Path, payload: dict):
+def analyze(path: Path, payload: dict, hints: bool = False):
     """(report text or "", commit) for one edited file. The caller prints the text FIRST, then calls commit() to save
-    the session state and the findings log (best effort). Shared by this hook and the Bash hook (bash_hook.py)."""
+    the session state and the findings log (best effort). Shared by this hook and the Bash hook (bash_hook.py).
+    `hints`: also show the hint-eligible info findings (hookfmt.is_hint), once per file per session (post-edit only)."""
     if not path.is_file():
         return "", _noop
     try:   # keep the code graph fresh (queue + detached worker; no output, no wait); only when this repo has a graph DB
@@ -142,11 +147,14 @@ def analyze(path: Path, payload: dict):
     if is_excluded(path, cfg):
         return "", _noop
     try:
-        findings = scan(path, cfg)
+        findings = scan(path, cfg, hints)
     except OSError:
         return "", _noop  # unreadable file (antivirus, lock, permissions): nothing to judge, never break the edit
-    # informational findings (severity "info") never reach the agent: not shown, never blocking, not remembered
-    findings = [f for f in findings if f.get("severity") != "info"]
+    # informational findings (severity "info") never count, block or join the lows; only hint-eligible ones may be
+    # shown, apart, as a non-blocking hint (post-edit hook)
+    from .hookfmt import is_hint
+    hint_cands = [f for f in findings if hints and not f.get("xfile") and is_hint(f)]
+    findings = [f for f in findings if f.get("severity") != "info" and not f.get("hint_only")]
     # cross-file findings sit at a line of ANOTHER file (the callee of what this edit calls): shown apart, never mixed
     # with this file's own lines (fingerprints, changed-line filter, streaks all refer to this file)
     cross = [f for f in findings if f.get("xfile")]
@@ -192,9 +200,14 @@ def analyze(path: Path, payload: dict):
             text = f"vetgate {path.name}: FAIL. Resolve blocking issues now."
         text = text.replace("PASS. No blocking fixes required.", "FAIL. Resolve blocking issues now.")
         text += "\n" + "\n".join(xlines)
+    hint_shown = [f for f in hint_cands if hookfmt.hint_marker(f["rule"]) not in seen]
+    if hint_shown:  # last, after the verdict is final: a hint never changes it
+        hint_text = hookfmt.render_hints(path.name, hint_shown, bool(text))
+        text = f"{text}\n{hint_text}" if text else hint_text
+    hint_seen = sorted({hookfmt.hint_marker(f["rule"]) for f in hint_shown})
 
     def commit():
-        hookstate.save(scope, hookstate.update(state, key, [fp_of[id(f)] for f in shown], len(blocking),
+        hookstate.save(scope, hookstate.update(state, key, [fp_of[id(f)] for f in shown] + hint_seen, len(blocking),
                                                streak=streak, counts=counts))
         try:
             from .feedback import log_findings

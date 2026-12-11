@@ -210,18 +210,25 @@ PREFILTER: dict[str, tuple[str, ...]] = {
 }
 _cache: dict[str, dict[str, bool] | None] = {}
 _walk_allowed = True
+_hints = False
 
 
 def set_scope(options) -> None:
     """Called by each language pack's analyze(). The hook (options["scope"] == "diff") and `--diff` / `--files-from`
     (options["project_walk"] is False) analyze only the touched file: the project walk is off. Full scans and the
     pre-commit gate (`--project-walk`) leave it on."""
-    global _walk_allowed
+    global _walk_allowed, _hints
     _walk_allowed = not (options and (options.get("scope") == "diff" or options.get("project_walk") is False))
+    _hints = bool(options and options.get("hints"))
 
 
 def walk_allowed() -> bool:
     return _walk_allowed
+
+
+def hints_mode() -> bool:
+    """Post-edit hook run that may show hint rules (hook.analyze(hints=True)); reset by every set_scope call."""
+    return _hints
 
 
 def _read_facts(path: str, wanted: list[str], found: dict[str, bool]) -> None:

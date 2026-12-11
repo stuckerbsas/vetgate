@@ -374,6 +374,36 @@ def details_command(rel_path: str) -> str:
     return f"vetgate {p} --focus all --format text"
 
 
+# Informational rules the post-edit hook may still show, as one non-blocking `hint` line (owner decision 0.15): only
+# on the endpoints where it changes what the agent writes (`hint_endpoint`, set by web.py), once per file per session.
+HINT_RULES = {"AUTH_NO_RATE_LIMIT": "rate-limit it per IP and account, unless a global limiter already covers it"}
+HINT_ENDPOINTS = {"login", "reset"}
+
+
+def is_hint(f: dict) -> bool:
+    """`hint_only` (hook-only emission, web.py): a hint even when a [severity] override raised the rule."""
+    return (f.get("severity") == "info" or bool(f.get("hint_only"))) and f.get("rule") in HINT_RULES \
+        and f.get("hint_endpoint") in HINT_ENDPOINTS
+
+
+def hint_marker(rule: str) -> str:
+    """Session-state entry (hookstate `seen`) that records the hint as shown for the file: stable across edits."""
+    return f"hint:{rule}"
+
+
+def render_hints(name: str, hints: list[dict], has_text: bool) -> str:
+    """One line per hint rule; never a verdict (no PASS / FAIL / WARN), never counted. Indented under an existing
+    report, or prefixed with `vetgate <file>:` when it is the only thing said."""
+    out = []
+    for rule in sorted({f["rule"] for f in hints}):
+        lines = sorted({f["line"] for f in hints if f["rule"] == rule})
+        what = "password reset" if all(f.get("hint_endpoint") == "reset" for f in hints if f["rule"] == rule) \
+            else "login"
+        body = f"hint (non-blocking): {rule} @ {fmt_lines(lines, MAX_LOW_LINES)} ({what}) - {HINT_RULES[rule]}"
+        out.append(f"  {body}" if has_text else f"vetgate {name}: {body}")
+    return "\n".join(out)
+
+
 LOOP_MIN = 3  # a rule blocking for this many consecutive edits without progress: `loop:` line (at 3, 6, 9...)
 
 

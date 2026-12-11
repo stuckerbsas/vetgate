@@ -355,8 +355,9 @@ def _low(rule: str, line: int, source: str, guard: str, sink: str, reason: str, 
 
 
 def _info(rule: str, line: int, source: str, guard: str, sink: str, reason: str, module: str) -> dict:
-    """Informational heuristic (owner decision, 0.15): full report only, never shown to the agent by the hook,
-    never counted or failing. `escalate` stays only for the one-per-file dedupe in analyze_units."""
+    """Informational heuristic (owner decision, 0.15): full report; never counted or failing. The post-edit hook shows
+    it only as a one-line non-blocking hint when hookfmt.is_hint says so (`hint_endpoint`, 0.15). `escalate` stays
+    only for the one-per-file dedupe in analyze_units."""
     f = _low(rule, line, source, guard, sink, reason, module)
     f["severity"] = "info"
     return f
@@ -519,6 +520,25 @@ LOCKOUT_OFF_RE = re.compile(r"\bPasswordSignInAsync\s*\([^;]*?(?:lockoutOnFailur
 
 APP_ROOT_FACT = {"csharp": "cs_app_root", "nodejs": "js_app_root", "php": "php_app_root"}
 NOT_PLAIN_LOGIN_RE = re.compile(r"\b(?:forgot\w*|reset|otp|verify (?:otp|code)|two factor|2fa|mfa|code|pin)\b")
+# hint_endpoint (post-edit hook hint, 0.15): only plain sign-in and password forgot / reset endpoints get the hint
+SECOND_FACTOR_RE = re.compile(r"\b(?:otp|verify (?:otp|code)|two factor|2fa|mfa|totp|pin|refresh|api key)\b")
+RESET_WORDS_RE = re.compile(r"\b(?:forgot\w*|reset\w*|recover\w*)\b")
+SIGNIN_WORDS_RE = re.compile(r"\b(?:login|log in|logon|signin|sign in|authenticate)\b")
+
+
+def hint_endpoint(unit: Unit, words: str) -> str | None:
+    """"login" / "reset" (password forgot / reset) for the endpoints whose missing throttle the hook hints at; None for
+    OTP / 2FA / token / anything else. `words` already holds the route and the file's `<dir>/<stem>` (unit.context),
+    so a generic handler name (Next `POST` in `forgot-password/route.ts`) is still classified."""
+    if SECOND_FACTOR_RE.search(words):
+        return None
+    if RESET_WORDS_RE.search(words):
+        return "reset" if re.search(r"(?i)password|passwd|\bpwd\b", words + " " + unit.text) else None
+    if re.search(r"\btokens?\b", words):
+        return None  # token issuing / exchange endpoints: no hint
+    if SIGNIN_WORDS_RE.search(words) or CRED_CHECK_RE.search(unit.text):
+        return "login"
+    return None
 
 
 def _nothing_to_guess(unit: Unit, words: str, file_text: str, lang: str, path) -> bool:
@@ -542,9 +562,11 @@ def auth_no_rate_limit(unit: Unit, file_text: str, lang: str, module: str, decla
     if lang == "csharp":
         for i, ln in enumerate(lines):
             if LOCKOUT_OFF_RE.search(ln):
-                return [_info("AUTH_NO_RATE_LIMIT", unit.line + i, ln.strip(), "lockoutOnFailure: false",
-                             "login", "Pass lockoutOnFailure: true so repeated wrong passwords lock the account.",
-                             module)]
+                f = _info("AUTH_NO_RATE_LIMIT", unit.line + i, ln.strip(), "lockoutOnFailure: false",
+                          "login", "Pass lockoutOnFailure: true so repeated wrong passwords lock the account.",
+                          module)
+                f["hint_endpoint"] = "login"  # PasswordSignInAsync: a password sign-in
+                return [f]
     words = " ".join(tokens(unit.name + " " + unit.context))
     if FORM_PAGE_NAME_RE.match(unit.name) or FORM_PAGE_SUFFIX_RE.search(unit.name) or FORM_PAGE_CTX_RE.search(unit.context):
         return []  # a form page or a response helper, not the endpoint that checks the secret
@@ -559,15 +581,25 @@ def auth_no_rate_limit(unit: Unit, file_text: str, lang: str, module: str, decla
     if lang == "csharp" and "PasswordSignInAsync" in unit.text:
         return []  # Identity lockout applies
     from .globallimit import has_global_limiter
-    if has_global_limiter(path):
+    from .projectfacts import hints_mode, walk_allowed
+    kind = hint_endpoint(unit, words)
+    # post-edit hook hint (0.15): no project walk there, so a global limiter cannot be ruled out; login / reset
+    # endpoints still get the one-line, non-blocking, hedged hint (hookfmt.HINT_RULES). Every other run: as before.
+    hint_only = hints_mode() and not walk_allowed() and kind is not None
+    if not hint_only and has_global_limiter(path):
         return []  # a limiter is mounted for the whole app (middleware, route group, reverse proxy)
     if _nothing_to_guess(unit, words, file_text, lang, path):
         return []
     i = _first_code_line(unit)
-    return [_info("AUTH_NO_RATE_LIMIT", unit.line + i, f"login endpoint '{_label(unit)}'",
-                 "no rate limit, throttle or lockout visible", "login / password reset",
-                 "Rate-limit this endpoint per IP and account (or lock the account after failed attempts).",
-                 module)]
+    f = _info("AUTH_NO_RATE_LIMIT", unit.line + i, f"login endpoint '{_label(unit)}'",
+              "no rate limit, throttle or lockout visible", "login / password reset",
+              "Rate-limit this endpoint per IP and account (or lock the account after failed attempts).",
+              module)
+    if kind:
+        f["hint_endpoint"] = kind
+    if hint_only:
+        f["hint_only"] = True  # emitted only for the hint: never a low / blocking finding, whatever [severity] says
+    return [f]
 
 
 EXPORT_WORDS = {"export", "exports", "download", "dump", "backup", "csv", "xlsx", "excel"}
@@ -605,6 +637,8 @@ def analyze_units(units: list[Unit], file_text: str, lang: str, module: str,
         out += unbounded_export(u, lang, module)
     seen: set[str] = set()  # heuristics: one per rule and file, the hook shows it once
     kept = []
+    # the hook hints only at login / password reset ones: when several fire in a file, keep one of those
+    out = sorted(out, key=lambda f: 0 if f.get("hint_endpoint") or f["rule"] not in HEURISTIC_RULES else 1)
     for f in out:
         if f.get("escalate") and f["rule"] in HEURISTIC_RULES:
             if f["rule"] in seen:
