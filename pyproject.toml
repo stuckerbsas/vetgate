@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vetgate"
-version = "0.14.0"
+version = "0.15.0"
 description = "Fast local security and quality gate for LLM-written code: C#, Node.js/TypeScript, PHP, SQL migrations (PostgreSQL/T-SQL), config/env/Docker, GitHub Actions workflows, dependencies, HTML/JSX. Explainable rules, post-edit and pre-commit hooks."
 readme = "README.md"
 keywords = ["security", "sast", "csharp", "dotnet", "nodejs", "typescript", "javascript", "php", "sql", "postgresql", "mssql", "performance", "accessibility", "llm", "code-review", "claude-code"]
